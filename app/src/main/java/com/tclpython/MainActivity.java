@@ -2,97 +2,133 @@
 package com.tclpython;
 
 import android.app.Activity;
-import android.os.Bundle;
+import android.app.AlertDialog;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
 import android.text.Editable;
-import android.text.SpannableStringBuilder;
+import android.text.Spannable;
 import android.text.TextWatcher;
 import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.MotionEvent;
 import android.view.View;
-import android.view.KeyEvent;
-import android.widget.*;
-import android.content.res.ColorStateList;
+import android.view.ViewGroup;
+import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.HorizontalScrollView;
+import android.widget.LinearLayout;
+import android.widget.PopupMenu;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
 
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
-import com.chaquo.python.PyObject;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
 
-    // ==========================================
-    // TCL PYTHON IDE - PYCHARM STYLE
-    // ==========================================
-
     private final int BG = Color.rgb(43, 43, 43);
     private final int PANEL = Color.rgb(49, 51, 53);
-    private final int PANEL2 = Color.rgb(60, 63, 65);
-    private final int EDITOR_BG = Color.rgb(43, 43, 43);
+    private final int DARK = Color.rgb(35, 37, 39);
+    private final int BORDER = Color.rgb(65, 67, 70);
     private final int TEXT = Color.rgb(187, 187, 187);
-    private final int MUTED = Color.rgb(128, 128, 128);
-    private final int BLUE = Color.rgb(55, 110, 160);
-    private final int GREEN = Color.rgb(106, 171, 115);
+    private final int WHITE = Color.rgb(220, 220, 220);
+    private final int BLUE = Color.rgb(104, 151, 187);
+    private final int GREEN = Color.rgb(106, 135, 89);
     private final int ORANGE = Color.rgb(204, 120, 50);
-    private final int PURPLE = Color.rgb(204, 120, 196);
-    private final int YELLOW = Color.rgb(255, 198, 109);
+    private final int PURPLE = Color.rgb(152, 118, 170);
+    private final int YELLOW = Color.rgb(204, 167, 91);
+
+    private FrameLayout stage;
+    private LinearLayout mainLayout;
+    private LinearLayout terminalPanel;
 
     private EditText editor;
-    private TextView lineNumbers;
-    private TextView consoleOutput;
-    private LinearLayout consolePanel;
-    private FrameLayout stage;
+    private TextView lineNumberView;
+    private TextView terminalOutput;
+    private TextView terminalTitle;
+
     private boolean highlighting = false;
 
+    private float dragX;
+    private float dragY;
+    private float panelX;
+    private float panelY;
+
+    private float resizeX;
+    private float resizeY;
+
+    private int startWidth;
+    private int startHeight;
+
+    private int terminalWidth;
+    private int terminalHeight;
+
     private int dp(float value) {
-        return (int) (value *
-            getResources().getDisplayMetrics().density + 0.5f);
-    }
-
-    private GradientDrawable background(int color, int radius) {
-        GradientDrawable d = new GradientDrawable();
-        d.setColor(color);
-        d.setCornerRadius(dp(radius));
-        return d;
-    }
-
-    private TextView text(String value, int size, int color) {
-        TextView t = new TextView(this);
-        t.setText(value);
-        t.setTextSize(size);
-        t.setTextColor(color);
-        t.setGravity(Gravity.CENTER_VERTICAL);
-        t.setPadding(dp(9), dp(4), dp(9), dp(4));
-        return t;
-    }
-
-    private Button button(String value) {
-        Button b = new Button(this);
-        b.setText(value);
-        b.setTextSize(12);
-        b.setTextColor(TEXT);
-        b.setAllCaps(false);
-        b.setMinHeight(dp(34));
-        b.setMinimumHeight(dp(34));
-        b.setPadding(dp(8), 0, dp(8), 0);
-        b.setBackgroundTintList(
-            ColorStateList.valueOf(PANEL2)
+        return (int) (
+                value * getResources()
+                        .getDisplayMetrics().density + 0.5f
         );
-        return b;
     }
 
-    private LinearLayout.LayoutParams lp(
-        int width, int height
-    ) {
+    private LinearLayout.LayoutParams lp(int width, int height) {
         return new LinearLayout.LayoutParams(
-            width < 0 ? width : dp(width),
-            height < 0 ? height : dp(height)
+                width < 0 ? width : dp(width),
+                height < 0 ? height : dp(height)
         );
+    }
+
+    private GradientDrawable makeBackground(
+            int color,
+            int radius
+    ) {
+        GradientDrawable drawable = new GradientDrawable();
+        drawable.setColor(color);
+        drawable.setCornerRadius(dp(radius));
+        return drawable;
+    }
+
+    private GradientDrawable makeBorder(
+            int color,
+            int borderColor,
+            int radius
+    ) {
+        GradientDrawable drawable =
+                makeBackground(color, radius);
+
+        drawable.setStroke(dp(1), borderColor);
+        return drawable;
+    }
+
+    private TextView makeText(
+            String value,
+            int size,
+            int color
+    ) {
+        TextView view = new TextView(this);
+        view.setText(value);
+        view.setTextSize(size);
+        view.setTextColor(color);
+        view.setGravity(Gravity.CENTER_VERTICAL);
+        return view;
+    }
+
+    private TextView makeButton(String value) {
+        TextView button = makeText(value, 12, TEXT);
+        button.setGravity(Gravity.CENTER);
+        button.setPadding(dp(9), 0, dp(9), 0);
+        button.setBackgroundResource(
+                android.R.drawable.list_selector_background
+        );
+        return button;
     }
 
     @Override
@@ -100,394 +136,393 @@ public class MainActivity extends Activity {
         super.onCreate(savedInstanceState);
 
         getWindow().setStatusBarColor(BG);
-        getWindow().setNavigationBarColor(BG);
-
-        if (!Python.isStarted()) {
-            Python.start(new AndroidPlatform(this));
-        }
+        getWindow().setNavigationBarColor(DARK);
 
         buildInterface();
     }
 
-    // ==========================================
-    // MAIN INTERFACE
-    // ==========================================
-
     private void buildInterface() {
+        stage = new FrameLayout(this);
+        stage.setBackgroundColor(BG);
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(BG);
+        mainLayout = new LinearLayout(this);
+        mainLayout.setOrientation(LinearLayout.VERTICAL);
+        mainLayout.setBackgroundColor(BG);
 
-        // TOP MENU
+        stage.addView(
+                mainLayout,
+                new FrameLayout.LayoutParams(
+                        -1,
+                        -1
+                )
+        );
 
-        LinearLayout top = new LinearLayout(this);
-        top.setGravity(Gravity.CENTER_VERTICAL);
-        top.setBackgroundColor(PANEL);
+        buildMenuBar();
+        buildToolbar();
+        buildWorkspace();
+        buildBottomBar();
+        buildTerminal();
 
-        TextView logo = text("  TCL", 17, TEXT);
-        logo.setTypeface(Typeface.DEFAULT_BOLD);
-        top.addView(logo, lp(-2, 44));
+        setContentView(stage);
+        updateLineNumbers();
+    }
 
-        TextView pythonLogo = text("Python", 15, YELLOW);
-        top.addView(pythonLogo, lp(-2, 44));
+    // MENU BAR
 
-        HorizontalScrollView menuScroll = new HorizontalScrollView(this);
-        menuScroll.setHorizontalScrollBarEnabled(false);
+    private void buildMenuBar() {
+        HorizontalScrollView scroll =
+                new HorizontalScrollView(this);
 
-        LinearLayout menus = new LinearLayout(this);
-        menus.setGravity(Gravity.CENTER_VERTICAL);
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setBackgroundColor(DARK);
 
-        String[] menuNames = {
-            "File", "Edit", "View", "Navigate",
-            "Code", "Refactor", "Run", "Tools",
-            "Git", "Window", "Help"
+        LinearLayout menu = new LinearLayout(this);
+        menu.setOrientation(LinearLayout.HORIZONTAL);
+
+        String[] names = {
+                "File", "Edit", "View", "Navigate",
+                "Code", "Refactor", "Run", "Tools",
+                "Git", "Window", "Help"
         };
 
-        for (String name : menuNames) {
-            TextView item = text(name, 12, TEXT);
-            item.setPadding(dp(8), 0, dp(8), 0);
-            item.setOnClickListener(v -> showMenu(name));
-            menus.addView(item, lp(-2, 44));
+        for (String name : names) {
+            TextView item = makeButton(name);
+
+            item.setOnClickListener(v ->
+                    showMenu(name, v)
+            );
+
+            menu.addView(item, lp(-2, 42));
         }
 
-        menuScroll.addView(menus);
+        scroll.addView(menu);
+        mainLayout.addView(scroll, lp(-1, 42));
+    }
 
-        top.addView(menuScroll,
-            new LinearLayout.LayoutParams(0, dp(44), 1));
+    // TOOLBAR
 
-        root.addView(top);
-
-        // TOOLBAR
-
+    private void buildToolbar() {
         LinearLayout toolbar = new LinearLayout(this);
+
+        toolbar.setOrientation(LinearLayout.HORIZONTAL);
         toolbar.setGravity(Gravity.CENTER_VERTICAL);
+        toolbar.setPadding(dp(8), 0, dp(8), 0);
         toolbar.setBackgroundColor(PANEL);
-        toolbar.setPadding(dp(5), 0, dp(5), 0);
 
-        TextView projectName = text(
-            "▾  TCL Python Project", 12, TEXT
+        TextView project = makeText(
+                "  TCL Python  ▾",
+                13,
+                WHITE
         );
 
-        toolbar.addView(projectName, lp(-2, 42));
-
-        View spacer = new View(this);
-        toolbar.addView(spacer,
-            new LinearLayout.LayoutParams(0, 1, 1));
-
-        TextView runConfig = text(
-            "main.py  ▾", 12, TEXT
-        );
-        toolbar.addView(runConfig, lp(-2, 42));
-
-        Button runButton = button("▶");
-        runButton.setTextColor(GREEN);
-        toolbar.addView(runButton, lp(48, 36));
-
-        Button debugButton = button("🐞");
-        toolbar.addView(debugButton, lp(48, 36));
-
-        root.addView(toolbar);
-
-        // MAIN WORKSPACE
-
-        stage = new FrameLayout(this);
-
-        LinearLayout workspace = new LinearLayout(this);
-        workspace.setOrientation(LinearLayout.HORIZONTAL);
-
-        // LEFT TOOL WINDOW BAR
-
-        LinearLayout leftBar = new LinearLayout(this);
-        leftBar.setOrientation(LinearLayout.VERTICAL);
-        leftBar.setGravity(Gravity.TOP | Gravity.CENTER_HORIZONTAL);
-        leftBar.setBackgroundColor(Color.rgb(48, 50, 52));
-
-        TextView projectIcon = text("▤", 22, TEXT);
-        TextView searchIcon = text("⌕", 23, TEXT);
-        TextView settingsIcon = text("⚙", 21, TEXT);
-
-        leftBar.addView(projectIcon, lp(48, 48));
-        leftBar.addView(searchIcon, lp(48, 48));
-
-        View leftSpace = new View(this);
-        leftBar.addView(leftSpace,
-            new LinearLayout.LayoutParams(1, 0, 1));
-
-        leftBar.addView(settingsIcon, lp(48, 48));
-
-        workspace.addView(leftBar, lp(48, -1));
-
-        // PROJECT PANEL
-
-        LinearLayout projectPanel = new LinearLayout(this);
-        projectPanel.setOrientation(LinearLayout.VERTICAL);
-        projectPanel.setBackgroundColor(PANEL);
-
-        LinearLayout projectHeader = new LinearLayout(this);
-        projectHeader.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView projectTitle = text("PROJECT", 11, TEXT);
-        projectTitle.setTypeface(Typeface.DEFAULT_BOLD);
-
-        projectHeader.addView(projectTitle,
-            new LinearLayout.LayoutParams(0, dp(42), 1));
-
-        TextView more = text("⋮", 20, TEXT);
-        projectHeader.addView(more, lp(35, 42));
-
-        projectPanel.addView(projectHeader);
+        toolbar.addView(project, lp(-2, 44));
 
         View separator = new View(this);
-        separator.setBackgroundColor(Color.rgb(65, 65, 65));
-        projectPanel.addView(separator, lp(-1, 1));
+        separator.setBackgroundColor(BORDER);
 
-        TextView rootFolder = text(
-            "▾  TCL-PYTHON", 12, TEXT
-        );
-        rootFolder.setTypeface(Typeface.DEFAULT_BOLD);
-        projectPanel.addView(rootFolder, lp(-1, 34));
+        LinearLayout.LayoutParams separatorParams =
+                lp(1, 25);
 
-        TextView appFolder = text(
-            "   ▾  app", 12, TEXT
-        );
-        projectPanel.addView(appFolder, lp(-1, 30));
-
-        TextView sourceFolder = text(
-            "      ▾  src", 12, TEXT
-        );
-        projectPanel.addView(sourceFolder, lp(-1, 30));
-
-        TextView mainFolder = text(
-            "         ▾  main", 12, TEXT
-        );
-        projectPanel.addView(mainFolder, lp(-1, 30));
-
-        TextView javaFolder = text(
-            "            ▸  java", 12, TEXT
-        );
-        projectPanel.addView(javaFolder, lp(-1, 30));
-
-        TextView pythonFolder = text(
-            "            ▸  python", 12, TEXT
-        );
-        projectPanel.addView(pythonFolder, lp(-1, 30));
-
-        TextView mainFile = text(
-            "      🐍  main.py", 12, YELLOW
-        );
-        mainFile.setBackgroundColor(Color.rgb(65, 68, 72));
-        projectPanel.addView(mainFile, lp(-1, 32));
-
-        TextView manifest = text(
-            "      ◇  AndroidManifest.xml", 11, TEXT
-        );
-        projectPanel.addView(manifest, lp(-1, 30));
-
-        TextView gradle = text(
-            "  ▸  Gradle Scripts", 12, TEXT
-        );
-        projectPanel.addView(gradle, lp(-1, 32));
-
-        workspace.addView(projectPanel, lp(175, -1));
-
-        // EDITOR AREA
-
-        LinearLayout editorArea = new LinearLayout(this);
-        editorArea.setOrientation(LinearLayout.VERTICAL);
-        editorArea.setBackgroundColor(EDITOR_BG);
-
-        // EDITOR TAB
-
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setBackgroundColor(PANEL);
-        tabs.setGravity(Gravity.CENTER_VERTICAL);
-
-        TextView activeTab = text(
-            "🐍  main.py   ×", 12, TEXT
-        );
-        activeTab.setBackgroundColor(EDITOR_BG);
-        activeTab.setPadding(dp(14), 0, dp(14), 0);
-
-        tabs.addView(activeTab, lp(-2, 38));
-
-        editorArea.addView(tabs);
-
-        // EDITOR WITH LINE NUMBERS
-
-        LinearLayout codeArea = new LinearLayout(this);
-        codeArea.setOrientation(LinearLayout.HORIZONTAL);
-        codeArea.setBackgroundColor(EDITOR_BG);
-
-        lineNumbers = text("1\n2\n3", 13, MUTED);
-        lineNumbers.setGravity(Gravity.TOP | Gravity.RIGHT);
-        lineNumbers.setTypeface(Typeface.MONOSPACE);
-        lineNumbers.setPadding(dp(10), dp(13), dp(10), 0);
-        lineNumbers.setBackgroundColor(EDITOR_BG);
-
-        codeArea.addView(lineNumbers, lp(42, -1));
-
-        editor = new EditText(this);
-        editor.setGravity(Gravity.TOP | Gravity.START);
-        editor.setTextColor(Color.rgb(220, 220, 220));
-        editor.setHintTextColor(MUTED);
-        editor.setHint("# Write your Python code here");
-        editor.setTextSize(13);
-        editor.setTypeface(Typeface.MONOSPACE);
-        editor.setPadding(dp(8), dp(13), dp(12), dp(12));
-        editor.setBackgroundColor(EDITOR_BG);
-        editor.setSingleLine(false);
-        editor.setHorizontallyScrolling(true);
-        editor.setTextIsSelectable(true);
-
-        editor.setText(
-            "def main():\n" +
-            "    print(\"Hello from TCL Python!\")\n" +
-            "    print(10 + 20)\n" +
-            "\n" +
-            "main()\n"
+        separatorParams.setMargins(
+                dp(8), 0, dp(8), 0
         );
 
-        codeArea.addView(editor,
-            new LinearLayout.LayoutParams(0, -1, 1));
+        toolbar.addView(separator, separatorParams);
 
-        editorArea.addView(codeArea,
-            new LinearLayout.LayoutParams(-1, 0, 1));
-
-        // BOTTOM TOOL WINDOW STRIP
-
-        LinearLayout bottomTools = new LinearLayout(this);
-        bottomTools.setOrientation(LinearLayout.HORIZONTAL);
-        bottomTools.setBackgroundColor(PANEL);
-        bottomTools.setGravity(Gravity.CENTER_VERTICAL);
-
-        String[] toolNames = {
-            "Run", "Terminal", "Problems",
-            "Python Packages", "TODO"
-        };
-
-        for (String name : toolNames) {
-            TextView tool = text(name, 11, TEXT);
-            bottomTools.addView(tool, lp(-2, 38));
-
-            tool.setOnClickListener(v -> {
-                if (name.equals("Terminal") || name.equals("Run")) {
-                    showConsole();
-                } else {
-                    Toast.makeText(
-                        this,
-                        name + " panel will be added",
-                        Toast.LENGTH_SHORT
-                    ).show();
-                }
-            });
-        }
-
-        editorArea.addView(bottomTools);
-        workspace.addView(editorArea,
-            new LinearLayout.LayoutParams(0, -1, 1));
-
-        stage.addView(workspace,
-            new FrameLayout.LayoutParams(-1, -1));
-
-        createFloatingConsole();
-
-        root.addView(stage,
-            new LinearLayout.LayoutParams(-1, 0, 1));
-
-        // STATUS BAR
-
-        LinearLayout status = new LinearLayout(this);
-        status.setGravity(Gravity.CENTER_VERTICAL);
-        status.setBackgroundColor(Color.rgb(55, 90, 125));
-
-        TextView statusLeft = text(
-            "  TCL Python  |  Python 3.13", 10, Color.WHITE
+        TextView config = makeText(
+                "main.py  ▾",
+                12,
+                TEXT
         );
 
-        status.addView(statusLeft,
-            new LinearLayout.LayoutParams(0, dp(24), 1));
+        toolbar.addView(config, lp(-2, 44));
 
-        TextView statusRight = text(
-            "UTF-8   Spaces: 4   Ln 1", 10, Color.WHITE
+        View spacer = new View(this);
+
+        toolbar.addView(
+                spacer,
+                new LinearLayout.LayoutParams(0, 1, 1)
         );
 
-        status.addView(statusRight, lp(-2, 24));
-        root.addView(status);
+        TextView run = makeButton("▶");
+        run.setTextColor(GREEN);
 
-        setContentView(root);
+        run.setOnClickListener(v -> runPython());
 
-        // EVENTS
+        toolbar.addView(run, lp(42, 42));
 
-        runButton.setOnClickListener(v -> runPython());
+        TextView debug = makeButton("🐞");
 
-        debugButton.setOnClickListener(v ->
-            Toast.makeText(
-                this,
-                "Debug mode will be implemented separately",
-                Toast.LENGTH_SHORT
-            ).show()
+        debug.setOnClickListener(v ->
+                toast("Отладчик пока не реализован")
         );
 
-        projectIcon.setOnClickListener(v -> {
-            projectPanel.setVisibility(
-                projectPanel.getVisibility() == View.VISIBLE
-                    ? View.GONE : View.VISIBLE
-            );
+        toolbar.addView(debug, lp(42, 42));
+
+        TextView more = makeButton("⋮");
+
+        more.setOnClickListener(v ->
+                showMenu("Run", v)
+        );
+
+        toolbar.addView(more, lp(36, 42));
+
+        mainLayout.addView(toolbar, lp(-1, 46));
+    }
+
+    // WORKSPACE
+
+    private void buildWorkspace() {
+        LinearLayout workspace = new LinearLayout(this);
+
+        workspace.setOrientation(LinearLayout.HORIZONTAL);
+        workspace.setBackgroundColor(BG);
+
+        buildProjectPanel(workspace);
+        buildEditor(workspace);
+
+        mainLayout.addView(
+                workspace,
+                new LinearLayout.LayoutParams(
+                        -1,
+                        0,
+                        1
+                )
+        );
+    }
+
+    // PROJECT PANEL
+
+    private void buildProjectPanel(LinearLayout workspace) {
+        LinearLayout project = new LinearLayout(this);
+
+        project.setOrientation(LinearLayout.VERTICAL);
+        project.setBackgroundColor(DARK);
+
+        TextView title = makeText(
+                "  Project",
+                12,
+                WHITE
+        );
+
+        title.setTypeface(null, Typeface.BOLD);
+
+        project.addView(title, lp(-1, 38));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(BORDER);
+
+        project.addView(divider, lp(-1, 1));
+
+        addProjectItem(project, "▾  TCLPython", WHITE);
+        addProjectItem(project, "   ▾  app", TEXT);
+        addProjectItem(project, "      ▾  src", TEXT);
+        addProjectItem(project, "         ▾  main", TEXT);
+        addProjectItem(project, "            ▾  java", TEXT);
+        addProjectItem(project, "               ▾  com.tclpython", TEXT);
+        addProjectItem(project, "                  MainActivity.java", BLUE);
+        addProjectItem(project, "            ▾  python", TEXT);
+        addProjectItem(project, "               🐍 main.py", GREEN);
+        addProjectItem(project, "            ▾  res", TEXT);
+        addProjectItem(project, "   ▾  Gradle Scripts", TEXT);
+        addProjectItem(project, "      build.gradle", TEXT);
+
+        workspace.addView(
+                project,
+                new LinearLayout.LayoutParams(
+                        dp(205),
+                        -1
+                )
+        );
+
+        View border = new View(this);
+        border.setBackgroundColor(BORDER);
+
+        workspace.addView(border, lp(1, -1));
+    }
+
+    private void addProjectItem(
+            LinearLayout parent,
+            String name,
+            int color
+    ) {
+        TextView item = makeText(name, 11, color);
+
+        item.setPadding(dp(7), 0, dp(2), 0);
+        item.setSingleLine(true);
+
+        item.setOnClickListener(v -> {
+            if (name.contains("main.py")) {
+                editor.setText(
+                        "print(\"Hello, TCL Python!\")\n\n"
+                                + "name = \"Python\"\n"
+                                + "print(\"Hello\", name)"
+                );
+            }
         });
 
-        searchIcon.setOnClickListener(v ->
-            Toast.makeText(
-                this,
-                "Search will be added",
-                Toast.LENGTH_SHORT
-            ).show()
+        parent.addView(item, lp(-1, 29));
+    }
+
+    // EDITOR
+
+    private void buildEditor(LinearLayout workspace) {
+        LinearLayout editorArea = new LinearLayout(this);
+
+        editorArea.setOrientation(LinearLayout.VERTICAL);
+        editorArea.setBackgroundColor(BG);
+
+        buildEditorTabs(editorArea);
+
+        LinearLayout codeRow = new LinearLayout(this);
+        codeRow.setOrientation(LinearLayout.HORIZONTAL);
+        codeRow.setBackgroundColor(BG);
+
+        LinearLayout numbers = new LinearLayout(this);
+        numbers.setOrientation(LinearLayout.VERTICAL);
+        numbers.setPadding(0, dp(8), 0, 0);
+        numbers.setBackgroundColor(BG);
+
+        lineNumberView = makeText("1", 13, Color.GRAY);
+        lineNumberView.setTypeface(Typeface.MONOSPACE);
+        lineNumberView.setGravity(
+                Gravity.TOP | Gravity.RIGHT
+        );
+        lineNumberView.setPadding(0, 0, dp(12), 0);
+
+        numbers.addView(lineNumberView, lp(-1, -1));
+
+        codeRow.addView(numbers, lp(43, -1));
+
+        editor = new EditText(this);
+
+        editor.setTextColor(WHITE);
+        editor.setTextSize(14);
+        editor.setTypeface(Typeface.MONOSPACE);
+        editor.setGravity(Gravity.TOP | Gravity.LEFT);
+
+        editor.setPadding(
+                dp(8),
+                dp(8),
+                dp(12),
+                dp(12)
         );
 
-        settingsIcon.setOnClickListener(v ->
-            Toast.makeText(
-                this,
-                "Settings will be added",
-                Toast.LENGTH_SHORT
-            ).show()
+        editor.setBackgroundColor(Color.TRANSPARENT);
+
+        editor.setInputType(
+                android.text.InputType.TYPE_CLASS_TEXT
+                        | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE
+                        | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
+        );
+
+        editor.setSingleLine(false);
+        editor.setHorizontallyScrolling(true);
+
+        editor.setText(
+                "print(\"Hello, TCL Python!\")\n\n"
+                        + "name = \"Python\"\n"
+                        + "print(\"Hello\", name)\n"
         );
 
         editor.addTextChangedListener(new TextWatcher() {
 
             @Override
             public void beforeTextChanged(
-                CharSequence s, int start, int count, int after
+                    CharSequence s,
+                    int start,
+                    int count,
+                    int after
             ) {}
 
             @Override
             public void onTextChanged(
-                CharSequence s, int start, int before, int count
+                    CharSequence s,
+                    int start,
+                    int before,
+                    int count
             ) {
-                updateLineNumbers(s.toString());
+                updateLineNumbers();
             }
 
             @Override
-            public void afterTextChanged(Editable s) {
-                highlightCode();
+            public void afterTextChanged(Editable editable) {
+                if (!highlighting) {
+                    highlighting = true;
+                    highlightCode(editable);
+                    highlighting = false;
+                }
             }
         });
 
-        updateLineNumbers(editor.getText().toString());
+        codeRow.addView(
+                editor,
+                new LinearLayout.LayoutParams(
+                        0,
+                        -1,
+                        1
+                )
+        );
+
+        editorArea.addView(
+                codeRow,
+                new LinearLayout.LayoutParams(
+                        -1,
+                        0,
+                        1
+                )
+        );
+
+        workspace.addView(
+                editorArea,
+                new LinearLayout.LayoutParams(
+                        0,
+                        -1,
+                        1
+                )
+        );
     }
 
-    // ==========================================
+    private void buildEditorTabs(LinearLayout editorArea) {
+        HorizontalScrollView scroll =
+                new HorizontalScrollView(this);
+
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setBackgroundColor(DARK);
+
+        LinearLayout tabs = new LinearLayout(this);
+        tabs.setOrientation(LinearLayout.HORIZONTAL);
+
+        TextView tab = makeText(
+                "🐍  main.py     ×",
+                12,
+                WHITE
+        );
+
+        tab.setGravity(Gravity.CENTER);
+        tab.setPadding(dp(12), 0, dp(12), 0);
+        tab.setBackgroundColor(BG);
+
+        tabs.addView(tab, lp(-2, 38));
+
+        scroll.addView(tabs);
+
+        editorArea.addView(scroll, lp(-1, 38));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(BORDER);
+
+        editorArea.addView(divider, lp(-1, 1));
+    }
+
     // LINE NUMBERS
-    // ==========================================
 
-    private void updateLineNumbers(String code) {
-
-        if (lineNumbers == null) return;
-
-        int count = 1;
-
-        for (int i = 0; i < code.length(); i++) {
-            if (code.charAt(i) == '\n') count++;
+    private void updateLineNumbers() {
+        if (editor == null || lineNumberView == null) {
+            return;
         }
+
+        int count = editor.getLineCount();
 
         StringBuilder numbers = new StringBuilder();
 
@@ -499,513 +534,523 @@ public class MainActivity extends Activity {
             }
         }
 
-        lineNumbers.setText(numbers.toString());
+        lineNumberView.setText(numbers.toString());
     }
 
-    // ==========================================
-    // BASIC PYTHON SYNTAX HIGHLIGHTING
-    // ==========================================
+    // SYNTAX HIGHLIGHTING
 
-    private void highlightCode() {
+    private void highlightCode(Editable editable) {
+        ForegroundColorSpan[] spans =
+                editable.getSpans(
+                        0,
+                        editable.length(),
+                        ForegroundColorSpan.class
+                );
 
-        if (highlighting || editor == null) return;
+        for (ForegroundColorSpan span : spans) {
+            editable.removeSpan(span);
+        }
 
-        highlighting = true;
-
-        try {
-
-            String code = editor.getText().toString();
-            int cursor = editor.getSelectionStart();
-
-            SpannableStringBuilder styled =
-                new SpannableStringBuilder(code);
-
-            // Python keywords
-
-            colorPattern(styled,
-                "\\b(def|class|return|if|elif|else|for|while|" +
-                "in|is|not|and|or|import|from|as|try|except|" +
-                "finally|with|pass|break|continue|lambda|" +
-                "yield|raise|global|nonlocal|assert|del)\\b",
+        applyPattern(
+                editable,
+                "\\b(def|class|return|if|else|elif|for|while|"
+                        + "in|import|from|as|try|except|finally|"
+                        + "with|pass|break|continue|and|or|not|"
+                        + "is|lambda|yield|raise|global|nonlocal)\\b",
                 PURPLE
-            );
+        );
 
-            // Built-in functions
+        applyPattern(
+                editable,
+                "\\b(True|False|None)\\b",
+                ORANGE
+        );
 
-            colorPattern(styled,
-                "\\b(print|input|len|range|str|int|float|" +
-                "list|dict|tuple|set|open|super|type|self)\\b",
-                YELLOW
-            );
+        applyPattern(
+                editable,
+                "\\b(print|len|range|str|int|float|list|dict|"
+                        + "set|tuple|open|input|type|super)\\b",
+                BLUE
+        );
 
-            // Strings
-
-            colorPattern(styled,
+        applyPattern(
+                editable,
                 "\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",
                 GREEN
-            );
+        );
 
-            // Comments
-
-            colorPattern(styled,
+        applyPattern(
+                editable,
                 "#[^\\n]*",
-                MUTED
-            );
+                Color.rgb(128, 128, 128)
+        );
 
-            // Numbers
-
-            colorPattern(styled,
+        applyPattern(
+                editable,
                 "\\b[0-9]+(\\.[0-9]+)?\\b",
-                ORANGE
-            );
-
-            editor.setText(styled);
-
-            if (cursor >= 0 && cursor <= editor.length()) {
-                editor.setSelection(cursor);
-            }
-
-        } catch (Exception ignored) {
-        }
-
-        highlighting = false;
+                YELLOW
+        );
     }
 
-    private void colorPattern(
-        SpannableStringBuilder text,
-        String regex,
-        int color
+    private void applyPattern(
+            Editable editable,
+            String expression,
+            int color
     ) {
-
-        Matcher matcher = Pattern.compile(regex).matcher(text);
+        Pattern pattern = Pattern.compile(expression);
+        Matcher matcher = pattern.matcher(editable);
 
         while (matcher.find()) {
-            text.setSpan(
-                new ForegroundColorSpan(color),
-                matcher.start(),
-                matcher.end(),
-                0
+            editable.setSpan(
+                    new ForegroundColorSpan(color),
+                    matcher.start(),
+                    matcher.end(),
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
             );
         }
     }
 
-    // ==========================================
-    // FLOATING TERMINAL
-    // ==========================================
+    // BOTTOM BAR
 
-    private void createFloatingConsole() {
+    private void buildBottomBar() {
+        HorizontalScrollView scroll =
+                new HorizontalScrollView(this);
 
-        consolePanel = new LinearLayout(this);
-        consolePanel.setOrientation(LinearLayout.VERTICAL);
-        consolePanel.setBackground(background(
-            Color.rgb(35, 36, 38), 8
-        ));
-        consolePanel.setElevation(dp(18));
-        consolePanel.setClipToOutline(true);
-
-        // TERMINAL HEADER
-
-        LinearLayout titleBar = new LinearLayout(this);
-        titleBar.setGravity(Gravity.CENTER_VERTICAL);
-        titleBar.setBackgroundColor(Color.rgb(60, 63, 65));
-
-        TextView title = text(
-            "  TERMINAL  |  Python Output", 12, TEXT
-        );
-        title.setTypeface(Typeface.DEFAULT_BOLD);
-
-        titleBar.addView(title,
-            new LinearLayout.LayoutParams(0, dp(42), 1));
-
-        Button close = button("×");
-        titleBar.addView(close, lp(42, 38));
-
-        consolePanel.addView(titleBar);
-
-        // TERMINAL OUTPUT
-
-        ScrollView scroll = new ScrollView(this);
-        scroll.setFillViewport(true);
-
-        consoleOutput = text(
-            "TCL Python Terminal\n" +
-            "Python 3.13\n\n" +
-            "Ready.\n" +
-            "Press Run to execute main.py.",
-            13,
-            Color.rgb(210, 210, 210)
-        );
-
-        consoleOutput.setGravity(Gravity.TOP | Gravity.LEFT);
-        consoleOutput.setTypeface(Typeface.MONOSPACE);
-        consoleOutput.setPadding(dp(12), dp(10), dp(12), dp(10));
-
-        scroll.addView(consoleOutput);
-
-        consolePanel.addView(scroll,
-            new LinearLayout.LayoutParams(-1, 0, 1));
-
-        // RESIZE HANDLE
+        scroll.setHorizontalScrollBarEnabled(false);
+        scroll.setBackgroundColor(DARK);
 
         LinearLayout bottom = new LinearLayout(this);
-        bottom.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
-        bottom.setBackgroundColor(Color.rgb(48, 49, 51));
+        bottom.setOrientation(LinearLayout.HORIZONTAL);
 
-        TextView resize = text("◢", 18, MUTED);
-        resize.setGravity(Gravity.CENTER);
-        bottom.addView(resize, lp(42, 30));
+        String[] items = {
+                "Problems",
+                "Run",
+                "Debug",
+                "Terminal",
+                "Python Packages",
+                "TODO",
+                "Services"
+        };
 
-        consolePanel.addView(bottom);
+        for (String name : items) {
+            TextView button = makeButton(name);
 
-        int screenWidth =
-            getResources().getDisplayMetrics().widthPixels;
-
-        int initialWidth = Math.min(
-            dp(430),
-            screenWidth - dp(25)
-        );
-
-        FrameLayout.LayoutParams params =
-            new FrameLayout.LayoutParams(
-                initialWidth,
-                dp(270),
-                Gravity.TOP | Gravity.RIGHT
-            );
-
-        params.setMargins(0, dp(70), dp(10), 0);
-
-        stage.addView(consolePanel, params);
-
-        // DRAG TERMINAL BY HEADER
-
-        titleBar.setOnTouchListener(
-            new View.OnTouchListener() {
-
-                float downX;
-                float downY;
-                int startX;
-                int startY;
-
-                @Override
-                public boolean onTouch(
-                    View view, MotionEvent event
-                ) {
-
-                    FrameLayout.LayoutParams p =
-                        (FrameLayout.LayoutParams)
-                            consolePanel.getLayoutParams();
-
-                    if (event.getAction() ==
-                        MotionEvent.ACTION_DOWN) {
-
-                        downX = event.getRawX();
-                        downY = event.getRawY();
-
-                        startX = consolePanel.getLeft();
-                        startY = consolePanel.getTop();
-
-                        p.gravity = Gravity.TOP | Gravity.LEFT;
-                        p.leftMargin = startX;
-                        p.topMargin = startY;
-                        p.rightMargin = 0;
-                        p.bottomMargin = 0;
-
-                        consolePanel.setLayoutParams(p);
-
-                        return true;
-                    }
-
-                    if (event.getAction() ==
-                        MotionEvent.ACTION_MOVE) {
-
-                        int dx = (int) (
-                            event.getRawX() - downX
-                        );
-
-                        int dy = (int) (
-                            event.getRawY() - downY
-                        );
-
-                        int maxX = Math.max(
-                            0,
-                            stage.getWidth() -
-                            consolePanel.getWidth()
-                        );
-
-                        int maxY = Math.max(
-                            0,
-                            stage.getHeight() -
-                            consolePanel.getHeight()
-                        );
-
-                        p.leftMargin = Math.max(
-                            0,
-                            Math.min(maxX, startX + dx)
-                        );
-
-                        p.topMargin = Math.max(
-                            0,
-                            Math.min(maxY, startY + dy)
-                        );
-
-                        consolePanel.setLayoutParams(p);
-
-                        return true;
-                    }
-
-                    return event.getAction() ==
-                        MotionEvent.ACTION_UP ||
-                        event.getAction() ==
-                        MotionEvent.ACTION_CANCEL;
+            button.setOnClickListener(v -> {
+                if (name.equals("Terminal")
+                        || name.equals("Run")) {
+                    showTerminal();
+                } else {
+                    toast(name + " пока не реализован");
                 }
-            }
+            });
+
+            bottom.addView(button, lp(-2, 39));
+        }
+
+        scroll.addView(bottom);
+        mainLayout.addView(scroll, lp(-1, 39));
+    }
+
+    // FLOATING TERMINAL
+
+    private void buildTerminal() {
+        terminalPanel = new LinearLayout(this);
+
+        terminalPanel.setOrientation(LinearLayout.VERTICAL);
+        terminalPanel.setBackground(
+                makeBorder(DARK, BORDER, 7)
         );
+        terminalPanel.setElevation(dp(12));
+
+        terminalWidth = dp(430);
+        terminalHeight = dp(270);
+
+        LinearLayout titleBar = new LinearLayout(this);
+
+        titleBar.setOrientation(LinearLayout.HORIZONTAL);
+        titleBar.setGravity(Gravity.CENTER_VERTICAL);
+        titleBar.setPadding(dp(10), 0, dp(5), 0);
+        titleBar.setBackgroundColor(PANEL);
+
+        terminalTitle = makeText("Terminal", 12, WHITE);
+        terminalTitle.setTypeface(null, Typeface.BOLD);
+
+        titleBar.addView(
+                terminalTitle,
+                new LinearLayout.LayoutParams(
+                        0,
+                        -1,
+                        1
+                )
+        );
+
+        TextView minimize = makeButton("—");
+
+        minimize.setOnClickListener(v ->
+                terminalPanel.setVisibility(View.GONE)
+        );
+
+        titleBar.addView(minimize, lp(35, 38));
+
+        TextView close = makeButton("×");
+
+        close.setOnClickListener(v ->
+                terminalPanel.setVisibility(View.GONE)
+        );
+
+        titleBar.addView(close, lp(35, 38));
+
+        terminalPanel.addView(titleBar, lp(-1, 39));
+
+        // DRAG TERMINAL
+
+        titleBar.setOnTouchListener((v, event) -> {
+            switch (event.getAction()) {
+
+                case MotionEvent.ACTION_DOWN:
+                    dragX = event.getRawX();
+                    dragY = event.getRawY();
+
+                    panelX = terminalPanel.getX();
+                    panelY = terminalPanel.getY();
+
+                    return true;
+
+                case MotionEvent.ACTION_MOVE:
+                    float dx = event.getRawX() - dragX;
+                    float dy = event.getRawY() - dragY;
+
+                    float maxX = Math.max(
+                            0,
+                            stage.getWidth()
+                                    - terminalPanel.getWidth()
+                    );
+
+                    float maxY = Math.max(
+                            0,
+                            stage.getHeight()
+                                    - terminalPanel.getHeight()
+                    );
+
+                    terminalPanel.setX(
+                            Math.max(
+                                    0,
+                                    Math.min(maxX, panelX + dx)
+                            )
+                    );
+
+                    terminalPanel.setY(
+                            Math.max(
+                                    0,
+                                    Math.min(maxY, panelY + dy)
+                            )
+                    );
+
+                    return true;
+            }
+
+            return true;
+        });
+
+        View divider = new View(this);
+        divider.setBackgroundColor(BORDER);
+
+        terminalPanel.addView(divider, lp(-1, 1));
+
+        ScrollView outputScroll = new ScrollView(this);
+
+        terminalOutput = makeText(
+                "TCL Python Terminal\nReady.\n",
+                12,
+                TEXT
+        );
+
+        terminalOutput.setTypeface(Typeface.MONOSPACE);
+        terminalOutput.setGravity(
+                Gravity.TOP | Gravity.LEFT
+        );
+        terminalOutput.setTextIsSelectable(true);
+
+        outputScroll.addView(terminalOutput);
+
+        terminalPanel.addView(
+                outputScroll,
+                new LinearLayout.LayoutParams(
+                        -1,
+                        0,
+                        1
+                )
+        );
+
+        TextView resize = makeText("◢", 17, TEXT);
+
+        resize.setGravity(
+                Gravity.RIGHT | Gravity.CENTER_VERTICAL
+        );
+
+        resize.setPadding(0, 0, dp(8), 0);
+        resize.setBackgroundColor(PANEL);
+
+        terminalPanel.addView(resize, lp(-1, 28));
 
         // RESIZE TERMINAL
 
-        resize.setOnTouchListener(
-            new View.OnTouchListener() {
+        resize.setOnTouchListener((v, event) -> {
+            switch (event.getAction()) {
 
-                float downX;
-                float downY;
-                int startWidth;
-                int startHeight;
+                case MotionEvent.ACTION_DOWN:
+                    resizeX = event.getRawX();
+                    resizeY = event.getRawY();
 
-                @Override
-                public boolean onTouch(
-                    View view, MotionEvent event
-                ) {
+                    startWidth = terminalPanel.getWidth();
+                    startHeight = terminalPanel.getHeight();
 
-                    FrameLayout.LayoutParams p =
-                        (FrameLayout.LayoutParams)
-                            consolePanel.getLayoutParams();
+                    return true;
 
-                    if (event.getAction() ==
-                        MotionEvent.ACTION_DOWN) {
+                case MotionEvent.ACTION_MOVE:
+                    int width = startWidth
+                            + (int) (event.getRawX() - resizeX);
 
-                        downX = event.getRawX();
-                        downY = event.getRawY();
+                    int height = startHeight
+                            + (int) (event.getRawY() - resizeY);
 
-                        startWidth = consolePanel.getWidth();
-                        startHeight = consolePanel.getHeight();
+                    int minWidth = dp(260);
+                    int minHeight = dp(160);
 
-                        return true;
-                    }
-
-                    if (event.getAction() ==
-                        MotionEvent.ACTION_MOVE) {
-
-                        int dx = (int) (
-                            event.getRawX() - downX
-                        );
-
-                        int dy = (int) (
-                            event.getRawY() - downY
-                        );
-
-                        int minWidth = dp(240);
-                        int minHeight = dp(150);
-
-                        int maxWidth = Math.max(
+                    int maxWidth = Math.max(
                             minWidth,
-                            stage.getWidth() - p.leftMargin
-                        );
+                            stage.getWidth()
+                    );
 
-                        int maxHeight = Math.max(
+                    int maxHeight = Math.max(
                             minHeight,
-                            stage.getHeight() - p.topMargin
-                        );
+                            stage.getHeight()
+                    );
 
-                        p.width = Math.max(
+                    terminalWidth = Math.max(
                             minWidth,
-                            Math.min(maxWidth, startWidth + dx)
-                        );
+                            Math.min(maxWidth, width)
+                    );
 
-                        p.height = Math.max(
+                    terminalHeight = Math.max(
                             minHeight,
-                            Math.min(maxHeight, startHeight + dy)
-                        );
+                            Math.min(maxHeight, height)
+                    );
 
-                        consolePanel.setLayoutParams(p);
+                    ViewGroup.LayoutParams params =
+                            terminalPanel.getLayoutParams();
 
-                        return true;
-                    }
+                    params.width = terminalWidth;
+                    params.height = terminalHeight;
 
-                    return event.getAction() ==
-                        MotionEvent.ACTION_UP ||
-                        event.getAction() ==
-                        MotionEvent.ACTION_CANCEL;
-                }
+                    terminalPanel.setLayoutParams(params);
+
+                    return true;
             }
-        );
 
-        close.setOnClickListener(v ->
-            consolePanel.setVisibility(View.GONE)
-        );
+            return true;
+        });
+
+        FrameLayout.LayoutParams params =
+                new FrameLayout.LayoutParams(
+                        terminalWidth,
+                        terminalHeight,
+                        Gravity.TOP | Gravity.RIGHT
+                );
+
+        params.setMargins(0, dp(75), dp(12), 0);
+
+        stage.addView(terminalPanel, params);
     }
 
-    private void showConsole() {
-        if (consolePanel != null) {
-            consolePanel.setVisibility(View.VISIBLE);
-        }
+    private void showTerminal() {
+        terminalPanel.setVisibility(View.VISIBLE);
+        terminalPanel.bringToFront();
     }
 
-    // ==========================================
     // RUN PYTHON
-    // ==========================================
 
     private void runPython() {
+        showTerminal();
+
+        String code = editor.getText().toString();
+
+        terminalTitle.setText("Run: main.py");
+        terminalOutput.setText("Starting Python...\n");
 
         try {
+            if (!Python.isStarted()) {
+                Python.start(new AndroidPlatform(this));
+            }
 
-            String code = editor.getText().toString();
+            String result = Python.getInstance()
+                    .getModule("main")
+                    .callAttr("run", code)
+                    .toString();
 
-            consoleOutput.setText("Running main.py...\n\n");
-
-            showConsole();
-
-            PyObject result = Python.getInstance()
-                .getModule("main")
-                .callAttr("run", code);
-
-            consoleOutput.setText(result.toString());
-
-        } catch (Exception e) {
-
-            consoleOutput.setText(
-                "PYTHON ERROR:\n\n" + e.toString()
+            terminalOutput.setText(
+                    ">>> Running main.py\n\n"
+                            + result
+                            + "\n\nProcess finished."
             );
 
-            showConsole();
+        } catch (Exception e) {
+            terminalOutput.setText(
+                    "Python execution error:\n"
+                            + e.toString()
+            );
         }
     }
 
-    // ==========================================
+    // COPY
+
+    private void copySelectedText() {
+        int start = editor.getSelectionStart();
+        int end = editor.getSelectionEnd();
+
+        if (start < 0 || end < 0 || start == end) {
+            toast("Сначала выдели текст");
+            return;
+        }
+
+        String selected = editor.getText()
+                .subSequence(
+                        Math.min(start, end),
+                        Math.max(start, end)
+                )
+                .toString();
+
+        ClipboardManager clipboard =
+                (ClipboardManager) getSystemService(
+                        Context.CLIPBOARD_SERVICE
+                );
+
+        ClipData clip = ClipData.newPlainText(
+                "Python code",
+                selected
+        );
+
+        clipboard.setPrimaryClip(clip);
+
+        toast("Текст скопирован");
+    }
+
+    // PASTE
+
+    private void pasteText() {
+        ClipboardManager clipboard =
+                (ClipboardManager) getSystemService(
+                        Context.CLIPBOARD_SERVICE
+                );
+
+        if (clipboard == null
+                || !clipboard.hasPrimaryClip()) {
+            return;
+        }
+
+        ClipData.Item item = clipboard
+                .getPrimaryClip()
+                .getItemAt(0);
+
+        CharSequence pasted = item.coerceToText(this);
+
+        int start = Math.max(0, editor.getSelectionStart());
+        int end = Math.max(0, editor.getSelectionEnd());
+
+        editor.getText().replace(
+                Math.min(start, end),
+                Math.max(start, end),
+                pasted
+        );
+    }
+
     // MENUS
-    // ==========================================
 
-    private void showMenu(String menuName) {
+    private void showMenu(String menuName, View anchor) {
+        PopupMenu popup = new PopupMenu(this, anchor);
 
-        String[] items;
+        if (menuName.equals("File")) {
+            popup.getMenu().add("New File");
+            popup.getMenu().add("Open");
+            popup.getMenu().add("Save");
+            popup.getMenu().add("Save All");
 
-        switch (menuName) {
+        } else if (menuName.equals("Edit")) {
+            popup.getMenu().add("Copy");
+            popup.getMenu().add("Paste");
+            popup.getMenu().add("Select All");
+            popup.getMenu().add("Undo");
 
-            case "File":
-                items = new String[] {
-                    "New File",
-                    "Open",
-                    "Save",
-                    "Save All",
-                    "Run main.py",
-                    "Exit"
-                };
-                break;
+        } else if (menuName.equals("Run")) {
+            popup.getMenu().add("Run 'main.py'");
+            popup.getMenu().add("Debug");
 
-            case "Edit":
-                items = new String[] {
-                    "Undo",
-                    "Redo",
-                    "Cut",
-                    "Copy",
-                    "Paste",
-                    "Select All"
-                };
-                break;
-
-            case "View":
-                items = new String[] {
-                    "Project",
-                    "Terminal",
-                    "Editor",
-                    "Appearance"
-                };
-                break;
-
-            case "Run":
-                items = new String[] {
-                    "Run main.py",
-                    "Debug main.py",
-                    "Stop"
-                };
-                break;
-
-            default:
-                items = new String[] {
-                    menuName + " tools",
-                    "More features will be added"
-                };
-                break;
+        } else {
+            popup.getMenu().add("Settings");
+            popup.getMenu().add("About TCL Python");
         }
 
-        new android.app.AlertDialog.Builder(this)
-            .setTitle(menuName)
-            .setItems(items, (dialog, which) -> {
+        popup.setOnMenuItemClickListener(item -> {
+            String name = item.getTitle().toString();
 
-                String selected = items[which];
+            switch (name) {
 
-                if (selected.equals("Run main.py")) {
-                    runPython();
-                } else if (selected.equals("Terminal")) {
-                    showConsole();
-                } else if (selected.equals("Select All")) {
+                case "Copy":
+                    copySelectedText();
+                    break;
+
+                case "Paste":
+                    pasteText();
+                    break;
+
+                case "Select All":
                     editor.selectAll();
-                } else if (selected.equals("Copy")) {
-                    editor.copy();
-                } else if (selected.equals("Cut")) {
-                    editor.cut();
-                } else if (selected.equals("Paste")) {
-                    editor.paste();
-                } else if (selected.equals("Undo")) {
-                    Toast.makeText(
-                        this,
-                        "Undo will be added",
-                        Toast.LENGTH_SHORT
-                    ).show();
-                } else if (selected.equals("Save") ||
-                           selected.equals("Save All")) {
-                    Toast.makeText(
-                        this,
-                        "File saving will be connected next",
-                        Toast.LENGTH_SHORT
-                    ).show();
-                } else {
-                    Toast.makeText(
-                        this,
-                        selected,
-                        Toast.LENGTH_SHORT
-                    ).show();
-                }
+                    break;
 
-            })
-            .show();
+                case "Run 'main.py'":
+                    runPython();
+                    break;
+
+                case "Save":
+                case "Save All":
+                case "Open":
+                case "New File":
+                    toast(name + " пока не реализовано");
+                    break;
+
+                case "Debug":
+                    toast("Отладчик пока не реализован");
+                    break;
+
+                case "About TCL Python":
+                    new AlertDialog.Builder(this)
+                            .setTitle("TCL Python")
+                            .setMessage(
+                                    "Python IDE for Android\n"
+                                            + "Darcula interface"
+                            )
+                            .setPositiveButton("OK", null)
+                            .show();
+                    break;
+
+                default:
+                    toast(name + " пока не реализовано");
+                    break;
+            }
+
+            return true;
+        });
+
+        popup.show();
     }
 
-    // ==========================================
-    // KEYBOARD SHORTCUTS
-    // ==========================================
+    // TOAST
 
-    @Override
-    public boolean onKeyDown(int keyCode, KeyEvent event) {
-
-        if (keyCode == KeyEvent.KEYCODE_F10 &&
-            event.isShiftPressed()) {
-
-            runPython();
-            return true;
-        }
-
-        if (keyCode == KeyEvent.KEYCODE_S &&
-            event.isCtrlPressed()) {
-
-            Toast.makeText(
+    private void toast(String message) {
+        Toast.makeText(
                 this,
-                "Saving will be connected next",
+                message,
                 Toast.LENGTH_SHORT
-            ).show();
-
-            return true;
-        }
-
-        return super.onKeyDown(keyCode, event);
+        ).show();
     }
 }
