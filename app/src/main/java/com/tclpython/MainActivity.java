@@ -1,4 +1,3 @@
-Java
 
 package com.tclpython;
 
