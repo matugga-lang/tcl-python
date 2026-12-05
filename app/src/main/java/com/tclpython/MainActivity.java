@@ -6,23 +6,24 @@ import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
 import android.content.Context;
+import android.content.Intent;
+import android.database.Cursor;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
+import android.net.Uri;
 import android.os.Bundle;
-import android.text.Editable;
-import android.text.Spannable;
-import android.text.TextWatcher;
-import android.text.style.ForegroundColorSpan;
+import android.provider.DocumentsContract;
 import android.view.Gravity;
-import android.view.MotionEvent;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
+import android.view.inputmethod.InputMethodManager;
+import android.content.ContentValues;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
 import android.widget.LinearLayout;
-import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -30,10 +31,16 @@ import android.widget.Toast;
 import com.chaquo.python.Python;
 import com.chaquo.python.android.AndroidPlatform;
 
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
+import java.io.BufferedReader;
+import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.OutputStream;
+import java.util.ArrayList;
+import java.util.List;
 
 public class MainActivity extends Activity {
+
+    // COLORS
 
     private final int BG = Color.rgb(43, 43, 43);
     private final int PANEL = Color.rgb(49, 51, 53);
@@ -44,135 +51,144 @@ public class MainActivity extends Activity {
     private final int BLUE = Color.rgb(104, 151, 187);
     private final int GREEN = Color.rgb(106, 135, 89);
     private final int ORANGE = Color.rgb(204, 120, 50);
-    private final int PURPLE = Color.rgb(152, 118, 170);
-    private final int YELLOW = Color.rgb(204, 167, 91);
+
+    // MAIN UI
+
+    private LinearLayout root;
+    private LinearLayout projectPanel;
+    private LinearLayout editorPanel;
+    private LinearLayout terminalPanel;
+    private LinearLayout tabsPanel;
 
     private FrameLayout stage;
-    private LinearLayout mainLayout;
-    private LinearLayout terminalPanel;
 
     private EditText editor;
-    private TextView lineNumberView;
     private TextView terminalOutput;
-    private TextView terminalTitle;
+    private TextView fileTitle;
+    private TextView projectTitle;
 
-    private boolean highlighting = false;
+    // FILE SYSTEM
 
-    private float dragX;
-    private float dragY;
-    private float panelX;
-    private float panelY;
+    private Uri projectUri;
+    private Uri currentDirectoryUri;
+    private Uri currentFileUri;
 
-    private float resizeX;
-    private float resizeY;
+    private final List<OpenTab> openTabs = new ArrayList<>();
+    private int selectedTab = -1;
 
-    private int startWidth;
-    private int startHeight;
+    private static class OpenTab {
+        Uri uri;
+        String name;
+        String content;
 
-    private int terminalWidth;
-    private int terminalHeight;
+        OpenTab(Uri uri, String name, String content) {
+            this.uri = uri;
+            this.name = name;
+            this.content = content;
+        }
+    }
+
+    // EDITOR STATE
+
+    private boolean loadingText = false;
+    private boolean modified = false;
+
+    // TERMINAL
+
+    private boolean terminalVisible = false;
+
+    // DIMENSIONS
 
     private int dp(float value) {
         return (int) (
-                value * getResources()
-                        .getDisplayMetrics().density + 0.5f
+                value * getResources().getDisplayMetrics().density + 0.5f
         );
     }
 
-    private LinearLayout.LayoutParams lp(int width, int height) {
+    private LinearLayout.LayoutParams lp(int w, int h) {
         return new LinearLayout.LayoutParams(
-                width < 0 ? width : dp(width),
-                height < 0 ? height : dp(height)
+                w < 0 ? w : dp(w),
+                h < 0 ? h : dp(h)
         );
     }
 
-    private GradientDrawable makeBackground(
-            int color,
-            int radius
-    ) {
-        GradientDrawable drawable = new GradientDrawable();
-        drawable.setColor(color);
-        drawable.setCornerRadius(dp(radius));
-        return drawable;
+    private GradientDrawable shape(int color, int radius) {
+        GradientDrawable d = new GradientDrawable();
+        d.setColor(color);
+        d.setCornerRadius(dp(radius));
+        return d;
     }
 
-    private GradientDrawable makeBorder(
-            int color,
-            int borderColor,
-            int radius
-    ) {
-        GradientDrawable drawable =
-                makeBackground(color, radius);
-
-        drawable.setStroke(dp(1), borderColor);
-        return drawable;
+    private GradientDrawable outlined(int color, int stroke) {
+        GradientDrawable d = shape(color, 5);
+        d.setStroke(dp(1), stroke);
+        return d;
     }
 
-    private TextView makeText(
-            String value,
-            int size,
-            int color
-    ) {
-        TextView view = new TextView(this);
-        view.setText(value);
-        view.setTextSize(size);
-        view.setTextColor(color);
-        view.setGravity(Gravity.CENTER_VERTICAL);
-        return view;
+    private TextView text(String value, int size, int color) {
+        TextView t = new TextView(this);
+        t.setText(value);
+        t.setTextSize(size);
+        t.setTextColor(color);
+        t.setGravity(Gravity.CENTER_VERTICAL);
+        return t;
     }
 
-    private TextView makeButton(String value) {
-        TextView button = makeText(value, 12, TEXT);
-        button.setGravity(Gravity.CENTER);
-        button.setPadding(dp(9), 0, dp(9), 0);
-        button.setBackgroundResource(
+    private TextView button(String value) {
+        TextView t = text(value, 12, TEXT);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(dp(9), 0, dp(9), 0);
+        t.setBackgroundResource(
                 android.R.drawable.list_selector_background
         );
-        return button;
+        return t;
     }
+
+    private void toast(String message) {
+        Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
+    }
+
+    // START
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
 
-        getWindow().setStatusBarColor(BG);
+        getWindow().setStatusBarColor(DARK);
         getWindow().setNavigationBarColor(DARK);
 
         buildInterface();
+        loadSavedProject();
     }
+
+    // MAIN INTERFACE
 
     private void buildInterface() {
         stage = new FrameLayout(this);
         stage.setBackgroundColor(BG);
 
-        mainLayout = new LinearLayout(this);
-        mainLayout.setOrientation(LinearLayout.VERTICAL);
-        mainLayout.setBackgroundColor(BG);
+        root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(BG);
 
-        stage.addView(
-                mainLayout,
-                new FrameLayout.LayoutParams(
-                        -1,
-                        -1
-                )
-        );
+        stage.addView(root, new FrameLayout.LayoutParams(-1, -1));
 
-        buildMenuBar();
+        buildMenu();
         buildToolbar();
         buildWorkspace();
-        buildBottomBar();
         buildTerminal();
+        buildStatusBar();
 
         setContentView(stage);
-        updateLineNumbers();
+
+        // Terminal starts closed.
+        terminalPanel.setVisibility(View.GONE);
     }
 
-    // MENU BAR
+    // MENU
 
-    private void buildMenuBar() {
-        HorizontalScrollView scroll =
-                new HorizontalScrollView(this);
-
+    private void buildMenu() {
+        HorizontalScrollView scroll = new HorizontalScrollView(this);
         scroll.setHorizontalScrollBarEnabled(false);
         scroll.setBackgroundColor(DARK);
 
@@ -181,234 +197,840 @@ public class MainActivity extends Activity {
 
         String[] names = {
                 "File", "Edit", "View", "Navigate",
-                "Code", "Refactor", "Run", "Tools",
-                "Git", "Window", "Help"
+                "Code", "Run", "Tools", "Window", "Help"
         };
 
         for (String name : names) {
-            TextView item = makeButton(name);
-
-            item.setOnClickListener(v ->
-                    showMenu(name, v)
-            );
-
-            menu.addView(item, lp(-2, 42));
+            TextView item = button(name);
+            item.setOnClickListener(v -> showMenu(name, v));
+            menu.addView(item, lp(-2, 40));
         }
 
         scroll.addView(menu);
-        mainLayout.addView(scroll, lp(-1, 42));
+        root.addView(scroll, lp(-1, 40));
+    }
+
+    private void showMenu(String name, View anchor) {
+        android.widget.PopupMenu popup =
+                new android.widget.PopupMenu(this, anchor);
+
+        switch (name) {
+            case "File":
+                popup.getMenu().add("New Python File");
+                popup.getMenu().add("New Folder");
+                popup.getMenu().add("Open Project");
+                popup.getMenu().add("Save");
+                popup.getMenu().add("Save All");
+                break;
+
+            case "Edit":
+                popup.getMenu().add("Undo");
+                popup.getMenu().add("Copy");
+                popup.getMenu().add("Paste");
+                popup.getMenu().add("Select All");
+                break;
+
+            case "View":
+                popup.getMenu().add("Project");
+                popup.getMenu().add("Terminal");
+                break;
+
+            case "Run":
+                popup.getMenu().add("Run");
+                popup.getMenu().add("Stop");
+                break;
+
+            case "Navigate":
+                popup.getMenu().add("Go to line");
+                popup.getMenu().add("Next tab");
+                popup.getMenu().add("Previous tab");
+                break;
+
+            case "Tools":
+                popup.getMenu().add("Python Packages");
+                popup.getMenu().add("Settings");
+                break;
+
+            default:
+                popup.getMenu().add("About TCL Python");
+                break;
+        }
+
+        popup.setOnMenuItemClickListener(item -> {
+            String action = item.getTitle().toString();
+            handleMenuAction(action);
+            return true;
+        });
+
+        popup.show();
+    }
+
+    private void handleMenuAction(String action) {
+        switch (action) {
+            case "New Python File":
+                createFile();
+                break;
+
+            case "New Folder":
+                createFolder();
+                break;
+
+            case "Open Project":
+                chooseProject();
+                break;
+
+            case "Save":
+            case "Save All":
+                saveCurrentFile();
+                break;
+
+            case "Copy":
+                copyText();
+                break;
+
+            case "Paste":
+                pasteText();
+                break;
+
+            case "Select All":
+                editor.selectAll();
+                break;
+
+            case "Undo":
+                toast("Используй Ctrl + Z");
+                break;
+
+            case "Project":
+                projectPanel.setVisibility(
+                        projectPanel.getVisibility() == View.VISIBLE
+                                ? View.GONE : View.VISIBLE
+                );
+                break;
+
+            case "Terminal":
+                toggleTerminal();
+                break;
+
+            case "Run":
+                runPython();
+                break;
+
+            case "Stop":
+                toast("Нет активного процесса");
+                break;
+
+            case "Go to line":
+                goToLine();
+                break;
+
+            case "Next tab":
+                switchTab(1);
+                break;
+
+            case "Previous tab":
+                switchTab(-1);
+                break;
+
+            case "Python Packages":
+                showPackagesInfo();
+                break;
+
+            case "Settings":
+                showSettings();
+                break;
+
+            case "About TCL Python":
+                new AlertDialog.Builder(this)
+                        .setTitle("TCL Python IDE")
+                        .setMessage("TCL Python IDE 2.0\nPython development for Android.")
+                        .setPositiveButton("OK", null)
+                        .show();
+                break;
+        }
     }
 
     // TOOLBAR
 
     private void buildToolbar() {
-        LinearLayout toolbar = new LinearLayout(this);
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setPadding(dp(8), 0, dp(8), 0);
+        bar.setBackgroundColor(PANEL);
 
-        toolbar.setOrientation(LinearLayout.HORIZONTAL);
-        toolbar.setGravity(Gravity.CENTER_VERTICAL);
-        toolbar.setPadding(dp(8), 0, dp(8), 0);
-        toolbar.setBackgroundColor(PANEL);
-
-        TextView project = makeText(
-                "  TCL Python  ▾",
-                13,
-                WHITE
-        );
-
-        toolbar.addView(project, lp(-2, 44));
-
-        View separator = new View(this);
-        separator.setBackgroundColor(BORDER);
-
-        LinearLayout.LayoutParams separatorParams =
-                lp(1, 25);
-
-        separatorParams.setMargins(
-                dp(8), 0, dp(8), 0
-        );
-
-        toolbar.addView(separator, separatorParams);
-
-        TextView config = makeText(
-                "main.py  ▾",
-                12,
-                TEXT
-        );
-
-        toolbar.addView(config, lp(-2, 44));
+        TextView logo = text("  TCL Python", 14, WHITE);
+        logo.setTypeface(null, Typeface.BOLD);
+        bar.addView(logo, lp(-2, 46));
 
         View spacer = new View(this);
+        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
 
-        toolbar.addView(
-                spacer,
-                new LinearLayout.LayoutParams(0, 1, 1)
-        );
+        TextView newFile = button("+");
+        newFile.setTextColor(BLUE);
+        newFile.setOnClickListener(v -> createFile());
+        bar.addView(newFile, lp(38, 42));
 
-        TextView run = makeButton("▶");
+        TextView save = button("💾");
+        save.setOnClickListener(v -> saveCurrentFile());
+        bar.addView(save, lp(42, 42));
+
+        TextView run = button("▶");
         run.setTextColor(GREEN);
-
         run.setOnClickListener(v -> runPython());
+        bar.addView(run, lp(42, 42));
 
-        toolbar.addView(run, lp(42, 42));
+        TextView terminal = button("▣");
+        terminal.setOnClickListener(v -> toggleTerminal());
+        bar.addView(terminal, lp(42, 42));
 
-        TextView debug = makeButton("🐞");
-
-        debug.setOnClickListener(v ->
-                toast("Отладчик пока не реализован")
-        );
-
-        toolbar.addView(debug, lp(42, 42));
-
-        TextView more = makeButton("⋮");
-
-        more.setOnClickListener(v ->
-                showMenu("Run", v)
-        );
-
-        toolbar.addView(more, lp(36, 42));
-
-        mainLayout.addView(toolbar, lp(-1, 46));
+        root.addView(bar, lp(-1, 46));
     }
 
     // WORKSPACE
 
     private void buildWorkspace() {
         LinearLayout workspace = new LinearLayout(this);
-
         workspace.setOrientation(LinearLayout.HORIZONTAL);
         workspace.setBackgroundColor(BG);
 
-        buildProjectPanel(workspace);
-        buildEditor(workspace);
+        projectPanel = new LinearLayout(this);
+        projectPanel.setOrientation(LinearLayout.VERTICAL);
+        projectPanel.setBackgroundColor(DARK);
 
-        mainLayout.addView(
-                workspace,
-                new LinearLayout.LayoutParams(
-                        -1,
-                        0,
-                        1
-                )
-        );
+        buildProjectPanel();
+
+        workspace.addView(projectPanel, new LinearLayout.LayoutParams(
+                dp(205), -1
+        ));
+
+        View divider = new View(this);
+        divider.setBackgroundColor(BORDER);
+        workspace.addView(divider, lp(1, -1));
+
+        editorPanel = new LinearLayout(this);
+        editorPanel.setOrientation(LinearLayout.VERTICAL);
+        editorPanel.setBackgroundColor(BG);
+
+        buildEditor();
+
+        workspace.addView(editorPanel, new LinearLayout.LayoutParams(
+                0, -1, 1
+        ));
+
+        root.addView(workspace, new LinearLayout.LayoutParams(
+                -1, 0, 1
+        ));
     }
 
     // PROJECT PANEL
 
-    private void buildProjectPanel(LinearLayout workspace) {
-        LinearLayout project = new LinearLayout(this);
+    private void buildProjectPanel() {
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setPadding(dp(10), 0, dp(5), 0);
+        header.setBackgroundColor(PANEL);
 
-        project.setOrientation(LinearLayout.VERTICAL);
-        project.setBackgroundColor(DARK);
+        projectTitle = text("PROJECT", 11, WHITE);
+        projectTitle.setTypeface(null, Typeface.BOLD);
 
-        TextView title = makeText(
-                "  Project",
-                12,
-                WHITE
-        );
+        header.addView(projectTitle, new LinearLayout.LayoutParams(
+                0, dp(38), 1
+        ));
 
-        title.setTypeface(null, Typeface.BOLD);
+        TextView plus = button("+");
+        plus.setOnClickListener(v -> createFile());
+        header.addView(plus, lp(34, 34));
 
-        project.addView(title, lp(-1, 38));
+        TextView folder = button("▣");
+        folder.setOnClickListener(v -> createFolder());
+        header.addView(folder, lp(34, 34));
 
-        View divider = new View(this);
-        divider.setBackgroundColor(BORDER);
+        projectPanel.addView(header, lp(-1, 38));
 
-        project.addView(divider, lp(-1, 1));
+        ScrollView scroll = new ScrollView(this);
+        LinearLayout tree = new LinearLayout(this);
+        tree.setOrientation(LinearLayout.VERTICAL);
+        tree.setPadding(0, dp(5), 0, dp(10));
 
-        addProjectItem(project, "▾  TCLPython", WHITE);
-        addProjectItem(project, "   ▾  app", TEXT);
-        addProjectItem(project, "      ▾  src", TEXT);
-        addProjectItem(project, "         ▾  main", TEXT);
-        addProjectItem(project, "            ▾  java", TEXT);
-        addProjectItem(project, "               ▾  com.tclpython", TEXT);
-        addProjectItem(project, "                  MainActivity.java", BLUE);
-        addProjectItem(project, "            ▾  python", TEXT);
-        addProjectItem(project, "               🐍 main.py", GREEN);
-        addProjectItem(project, "            ▾  res", TEXT);
-        addProjectItem(project, "   ▾  Gradle Scripts", TEXT);
-        addProjectItem(project, "      build.gradle", TEXT);
+        tree.setTag("project_tree");
 
-        workspace.addView(
-                project,
-                new LinearLayout.LayoutParams(
-                        dp(205),
-                        -1
-                )
-        );
+        scroll.addView(tree);
+        projectPanel.addView(scroll, new LinearLayout.LayoutParams(
+                -1, 0, 1
+        ));
 
-        View border = new View(this);
-        border.setBackgroundColor(BORDER);
+        TextView open = button("＋ Open project folder");
+        open.setTextColor(BLUE);
+        open.setOnClickListener(v -> chooseProject());
 
-        workspace.addView(border, lp(1, -1));
+        projectPanel.addView(open, lp(-1, 42));
     }
 
-    private void addProjectItem(
+    private LinearLayout getTreeContainer() {
+        ScrollView scroll = (ScrollView) projectPanel.getChildAt(1);
+        return (LinearLayout) scroll.getChildAt(0);
+    }
+
+    private void refreshProjectTree() {
+        LinearLayout tree = getTreeContainer();
+        tree.removeAllViews();
+
+        if (projectUri == null) {
+            TextView empty = text(
+                    "  No project opened\n\n  Open a folder to begin.",
+                    12,
+                    TEXT
+            );
+            empty.setGravity(Gravity.TOP);
+            empty.setPadding(dp(8), dp(12), dp(5), 0);
+            tree.addView(empty, lp(-1, 90));
+            return;
+        }
+
+        String name = getDisplayName(projectUri);
+
+        TextView rootItem = text("▾  " + name, 12, WHITE);
+        rootItem.setTypeface(null, Typeface.BOLD);
+        rootItem.setPadding(dp(8), 0, 0, 0);
+        tree.addView(rootItem, lp(-1, 32));
+
+        addDirectoryContents(tree, projectUri, 1);
+    }
+
+    private void addDirectoryContents(
             LinearLayout parent,
-            String name,
-            int color
+            Uri directory,
+            int depth
     ) {
-        TextView item = makeText(name, 11, color);
+        if (depth > 4) return;
 
-        item.setPadding(dp(7), 0, dp(2), 0);
-        item.setSingleLine(true);
+        List<Uri> children = listChildren(directory);
 
-        item.setOnClickListener(v -> {
-            if (name.contains("main.py")) {
-                editor.setText(
-                        "print(\"Hello, TCL Python!\")\n\n"
-                                + "name = \"Python\"\n"
-                                + "print(\"Hello\", name)"
-                );
+        for (Uri child : children) {
+            String name = getDisplayName(child);
+            boolean folder = isDirectory(child);
+
+            TextView item = text(
+                    (folder ? "▸  " : "   ")
+                            + (folder ? "📁 " : "🐍 ")
+                            + name,
+                    11,
+                    folder ? TEXT : BLUE
+            );
+
+            item.setSingleLine(true);
+            item.setPadding(dp(8 + depth * 8), 0, dp(3), 0);
+
+            item.setOnClickListener(v -> {
+                if (folder) {
+                    currentDirectoryUri = child;
+                    refreshProjectTree();
+                } else {
+                    openFile(child);
+                }
+            });
+
+            item.setOnLongClickListener(v -> {
+                showFileActions(child, folder);
+                return true;
+            });
+
+            parent.addView(item, lp(-1, 29));
+        }
+    }
+
+    private List<Uri> listChildren(Uri directory) {
+        List<Uri> result = new ArrayList<>();
+
+        try {
+            String documentId =
+                    DocumentsContract.getDocumentId(directory);
+
+            Uri childrenUri =
+                    DocumentsContract.buildChildDocumentsUriUsingTree(
+                            projectUri,
+                            documentId
+                    );
+
+            String[] columns = {
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID
+            };
+
+            try (Cursor cursor = getContentResolver().query(
+                    childrenUri,
+                    columns,
+                    null,
+                    null,
+                    null
+            )) {
+                if (cursor != null) {
+                    while (cursor.moveToNext()) {
+                        String id = cursor.getString(0);
+
+                        Uri child =
+                                DocumentsContract.buildDocumentUriUsingTree(
+                                        projectUri,
+                                        id
+                                );
+
+                        result.add(child);
+                    }
+                }
             }
-        });
 
-        parent.addView(item, lp(-1, 29));
+        } catch (Exception e) {
+            toast("Не удалось прочитать папку");
+        }
+
+        return result;
+    }
+
+    private boolean isDirectory(Uri uri) {
+        try {
+            String type = getContentResolver().getType(uri);
+            return DocumentsContract.Document.MIME_TYPE_DIR.equals(type);
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    private String getDisplayName(Uri uri) {
+        try (Cursor cursor = getContentResolver().query(
+                uri,
+                new String[]{
+                        DocumentsContract.Document.COLUMN_DISPLAY_NAME
+                },
+                null,
+                null,
+                null
+        )) {
+            if (cursor != null && cursor.moveToFirst()) {
+                return cursor.getString(0);
+            }
+        } catch (Exception ignored) {
+        }
+
+        return "Unknown";
+    }
+
+    private void showFileActions(Uri uri, boolean folder) {
+        String[] actions = folder
+                ? new String[]{"Open", "Rename", "Delete"}
+                : new String[]{"Open", "Rename", "Delete"};
+
+        new AlertDialog.Builder(this)
+                .setTitle(getDisplayName(uri))
+                .setItems(actions, (dialog, which) -> {
+                    if (which == 0) {
+                        if (folder) {
+                            currentDirectoryUri = uri;
+                            refreshProjectTree();
+                        } else {
+                            openFile(uri);
+                        }
+                    } else if (which == 1) {
+                        renameItem(uri);
+                    } else {
+                        deleteItem(uri);
+                    }
+                })
+                .show();
+    }
+
+    // OPEN PROJECT
+
+    private void chooseProject() {
+        Intent intent = new Intent(
+                Intent.ACTION_OPEN_DOCUMENT_TREE
+        );
+
+        intent.addFlags(
+                Intent.FLAG_GRANT_READ_URI_PERMISSION
+                        | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                        | Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION
+        );
+
+        startActivityForResult(intent, 100);
+    }
+
+    @Override
+    protected void onActivityResult(
+            int requestCode,
+            int resultCode,
+            Intent data
+    ) {
+        super.onActivityResult(requestCode, resultCode, data);
+
+        if (requestCode == 100
+                && resultCode == RESULT_OK
+                && data != null) {
+
+            Uri uri = data.getData();
+
+            try {
+                getContentResolver().takePersistableUriPermission(
+                        uri,
+                        Intent.FLAG_GRANT_READ_URI_PERMISSION
+                                | Intent.FLAG_GRANT_WRITE_URI_PERMISSION
+                );
+
+                projectUri = uri;
+                currentDirectoryUri = uri;
+                openTabs.clear();
+                selectedTab = -1;
+                currentFileUri = null;
+
+                editor.setText("");
+                fileTitle.setText("No file opened");
+
+                getPreferences(MODE_PRIVATE)
+                        .edit()
+                        .putString("project_uri", uri.toString())
+                        .apply();
+
+                refreshProjectTree();
+                refreshTabs();
+
+                toast("Project opened");
+
+            } catch (Exception e) {
+                toast("Не удалось открыть проект");
+            }
+        }
+    }
+
+    private void loadSavedProject() {
+        String saved = getPreferences(MODE_PRIVATE)
+                .getString("project_uri", null);
+
+        if (saved == null) {
+            refreshProjectTree();
+            return;
+        }
+
+        try {
+            projectUri = Uri.parse(saved);
+            currentDirectoryUri = projectUri;
+
+            getContentResolver().query(
+                    projectUri,
+                    new String[]{
+                            DocumentsContract.Document.COLUMN_DOCUMENT_ID
+                    },
+                    null,
+                    null,
+                    null
+            ).close();
+
+            refreshProjectTree();
+
+        } catch (Exception e) {
+            projectUri = null;
+            currentDirectoryUri = null;
+            refreshProjectTree();
+        }
+    }
+
+    // FILE CREATION
+
+    private void createFile() {
+        if (projectUri == null) {
+            toast("Сначала открой проект");
+            return;
+        }
+
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("example.py");
+
+        new AlertDialog.Builder(this)
+                .setTitle("New Python File")
+                .setView(input)
+                .setPositiveButton("Create", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+
+                    if (name.isEmpty()) return;
+
+                    if (!name.endsWith(".py")) {
+                        name += ".py";
+                    }
+
+                    createDocument(
+                            currentDirectoryUri,
+                            "text/x-python",
+                            name
+                    );
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void createFolder() {
+        if (projectUri == null) {
+            toast("Сначала открой проект");
+            return;
+        }
+
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setHint("folder_name");
+
+        new AlertDialog.Builder(this)
+                .setTitle("New Folder")
+                .setView(input)
+                .setPositiveButton("Create", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+
+                    if (!name.isEmpty()) {
+                        createDocument(
+                                currentDirectoryUri,
+                                DocumentsContract.Document.MIME_TYPE_DIR,
+                                name
+                        );
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    private void createDocument(
+            Uri directory,
+            String mime,
+            String name
+    ) {
+        try {
+            String parentId =
+                    DocumentsContract.getDocumentId(directory);
+
+            Uri result = DocumentsContract.createDocument(
+                    getContentResolver(),
+                    DocumentsContract.buildDocumentUriUsingTree(
+                            projectUri,
+                            parentId
+                    ),
+                    mime,
+                    name
+            );
+
+            if (result != null) {
+                refreshProjectTree();
+
+                if (!DocumentsContract.Document.MIME_TYPE_DIR.equals(mime)) {
+                    openFile(result);
+                } else {
+                    toast("Folder created");
+                }
+            }
+
+        } catch (Exception e) {
+            toast("Не удалось создать файл или папку");
+        }
+    }
+
+    // OPEN FILE
+
+    private void openFile(Uri uri) {
+        for (int i = 0; i < openTabs.size(); i++) {
+            if (openTabs.get(i).uri.equals(uri)) {
+                selectTab(i);
+                return;
+            }
+        }
+
+        try {
+            String content = readFile(uri);
+            String name = getDisplayName(uri);
+
+            openTabs.add(new OpenTab(uri, name, content));
+            selectTab(openTabs.size() - 1);
+
+        } catch (Exception e) {
+            toast("Не удалось открыть файл");
+        }
+    }
+
+    private String readFile(Uri uri) throws Exception {
+        StringBuilder result = new StringBuilder();
+
+        try (InputStream input =
+                     getContentResolver().openInputStream(uri);
+             BufferedReader reader = new BufferedReader(
+                     new InputStreamReader(input, "UTF-8")
+             )) {
+
+            String line;
+
+            while ((line = reader.readLine()) != null) {
+                result.append(line).append("\n");
+            }
+        }
+
+        return result.toString();
+    }
+
+    // SAVE FILE
+
+    private void saveCurrentFile() {
+        if (selectedTab < 0 || selectedTab >= openTabs.size()) {
+            toast("Нет открытого файла");
+            return;
+        }
+
+        OpenTab tab = openTabs.get(selectedTab);
+
+        try {
+            String content = editor.getText().toString();
+
+            try (OutputStream output =
+                         getContentResolver().openOutputStream(
+                                 tab.uri,
+                                 "wt"
+                         )) {
+
+                if (output == null) {
+                    throw new Exception("Output stream unavailable");
+                }
+
+                output.write(content.getBytes("UTF-8"));
+                output.flush();
+            }
+
+            tab.content = content;
+            modified = false;
+
+            updateFileTitle();
+            toast("File saved");
+
+        } catch (Exception e) {
+            toast("Ошибка сохранения файла");
+        }
+    }
+
+    // RENAME
+
+    private void renameItem(Uri uri) {
+        EditText input = new EditText(this);
+        input.setSingleLine(true);
+        input.setText(getDisplayName(uri));
+
+        new AlertDialog.Builder(this)
+                .setTitle("Rename")
+                .setView(input)
+                .setPositiveButton("Rename", (dialog, which) -> {
+                    String name = input.getText().toString().trim();
+
+                    if (name.isEmpty()) return;
+
+                    try {
+                        Uri newUri =
+                                DocumentsContract.renameDocument(
+                                        getContentResolver(),
+                                        uri,
+                                        name
+                                );
+
+                        if (newUri != null) {
+                            for (OpenTab tab : openTabs) {
+                                if (tab.uri.equals(uri)) {
+                                    tab.uri = newUri;
+                                    tab.name = name;
+                                }
+                            }
+
+                            refreshProjectTree();
+                            refreshTabs();
+                            updateFileTitle();
+                            toast("Renamed");
+                        }
+
+                    } catch (Exception e) {
+                        toast("Не удалось переименовать");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // DELETE
+
+    private void deleteItem(Uri uri) {
+        new AlertDialog.Builder(this)
+                .setTitle("Delete?")
+                .setMessage("Удалить " + getDisplayName(uri) + "?")
+                .setPositiveButton("Delete", (dialog, which) -> {
+                    try {
+                        DocumentsContract.deleteDocument(
+                                getContentResolver(),
+                                uri
+                        );
+
+                        for (int i = openTabs.size() - 1; i >= 0; i--) {
+                            if (openTabs.get(i).uri.equals(uri)) {
+                                openTabs.remove(i);
+                            }
+                        }
+
+                        if (openTabs.isEmpty()) {
+                            selectedTab = -1;
+                            currentFileUri = null;
+                            editor.setText("");
+                        } else {
+                            selectTab(Math.min(
+                                    selectedTab,
+                                    openTabs.size() - 1
+                            ));
+                        }
+
+                        refreshProjectTree();
+                        refreshTabs();
+                        toast("Deleted");
+
+                    } catch (Exception e) {
+                        toast("Не удалось удалить");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
     // EDITOR
 
-    private void buildEditor(LinearLayout workspace) {
-        LinearLayout editorArea = new LinearLayout(this);
+    private void buildEditor() {
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.VERTICAL);
+        header.setBackgroundColor(DARK);
 
-        editorArea.setOrientation(LinearLayout.VERTICAL);
-        editorArea.setBackgroundColor(BG);
+        tabsPanel = new LinearLayout(this);
+        tabsPanel.setOrientation(LinearLayout.HORIZONTAL);
 
-        buildEditorTabs(editorArea);
+        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        tabScroll.setHorizontalScrollBarEnabled(false);
+        tabScroll.addView(tabsPanel);
 
-        LinearLayout codeRow = new LinearLayout(this);
-        codeRow.setOrientation(LinearLayout.HORIZONTAL);
-        codeRow.setBackgroundColor(BG);
+        header.addView(tabScroll, lp(-1, 38));
 
-        LinearLayout numbers = new LinearLayout(this);
-        numbers.setOrientation(LinearLayout.VERTICAL);
-        numbers.setPadding(0, dp(8), 0, 0);
-        numbers.setBackgroundColor(BG);
+        fileTitle = text("No file opened", 11, TEXT);
+        fileTitle.setPadding(dp(10), 0, dp(5), 0);
+        header.addView(fileTitle, lp(-1, 28));
 
-        lineNumberView = makeText("1", 13, Color.GRAY);
-        lineNumberView.setTypeface(Typeface.MONOSPACE);
-        lineNumberView.setGravity(
-                Gravity.TOP | Gravity.RIGHT
-        );
-        lineNumberView.setPadding(0, 0, dp(12), 0);
+        editorPanel.addView(header, lp(-1, 66));
 
-        numbers.addView(lineNumberView, lp(-1, -1));
-
-        codeRow.addView(numbers, lp(43, -1));
+        View line = new View(this);
+        line.setBackgroundColor(BORDER);
+        editorPanel.addView(line, lp(-1, 1));
 
         editor = new EditText(this);
-
+        editor.setText("");
         editor.setTextColor(WHITE);
+        editor.setHint("Start coding in Python...");
+        editor.setHintTextColor(Color.GRAY);
         editor.setTextSize(14);
         editor.setTypeface(Typeface.MONOSPACE);
         editor.setGravity(Gravity.TOP | Gravity.LEFT);
-
-        editor.setPadding(
-                dp(8),
-                dp(8),
-                dp(12),
-                dp(12)
-        );
-
-        editor.setBackgroundColor(Color.TRANSPARENT);
+        editor.setPadding(dp(14), dp(12), dp(12), dp(12));
+        editor.setBackgroundColor(BG);
+        editor.setSingleLine(false);
+        editor.setHorizontallyScrolling(true);
 
         editor.setInputType(
                 android.text.InputType.TYPE_CLASS_TEXT
@@ -416,495 +1038,311 @@ public class MainActivity extends Activity {
                         | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         );
 
-        editor.setSingleLine(false);
-        editor.setHorizontallyScrolling(true);
-
-        editor.setText(
-                "print(\"Hello, TCL Python!\")\n\n"
-                        + "name = \"Python\"\n"
-                        + "print(\"Hello\", name)\n"
-        );
-
-        editor.addTextChangedListener(new TextWatcher() {
-
+        editor.addTextChangedListener(new android.text.TextWatcher() {
             @Override
             public void beforeTextChanged(
-                    CharSequence s,
-                    int start,
-                    int count,
-                    int after
+                    CharSequence s, int start, int count, int after
             ) {}
 
             @Override
             public void onTextChanged(
-                    CharSequence s,
-                    int start,
-                    int before,
-                    int count
+                    CharSequence s, int start, int before, int count
             ) {
-                updateLineNumbers();
+                if (!loadingText && selectedTab >= 0) {
+                    modified = true;
+                    updateFileTitle();
+                }
             }
 
             @Override
-            public void afterTextChanged(Editable editable) {
-                if (!highlighting) {
-                    highlighting = true;
-                    highlightCode(editable);
-                    highlighting = false;
-                }
-            }
+            public void afterTextChanged(android.text.Editable e) {}
         });
 
-        codeRow.addView(
-                editor,
-                new LinearLayout.LayoutParams(
-                        0,
-                        -1,
-                        1
-                )
-        );
-
-        editorArea.addView(
-                codeRow,
-                new LinearLayout.LayoutParams(
-                        -1,
-                        0,
-                        1
-                )
-        );
-
-        workspace.addView(
-                editorArea,
-                new LinearLayout.LayoutParams(
-                        0,
-                        -1,
-                        1
-                )
-        );
+        editorPanel.addView(editor, new LinearLayout.LayoutParams(
+                -1, 0, 1
+        ));
     }
 
-    private void buildEditorTabs(LinearLayout editorArea) {
-        HorizontalScrollView scroll =
-                new HorizontalScrollView(this);
+    private void selectTab(int index) {
+        if (index < 0 || index >= openTabs.size()) return;
 
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setBackgroundColor(DARK);
+        if (selectedTab >= 0 && selectedTab < openTabs.size()) {
+            openTabs.get(selectedTab).content =
+                    editor.getText().toString();
+        }
 
-        LinearLayout tabs = new LinearLayout(this);
-        tabs.setOrientation(LinearLayout.HORIZONTAL);
+        selectedTab = index;
+        currentFileUri = openTabs.get(index).uri;
 
-        TextView tab = makeText(
-                "🐍  main.py     ×",
-                12,
-                WHITE
-        );
+        loadingText = true;
+        editor.setText(openTabs.get(index).content);
+        editor.setSelection(editor.length());
+        loadingText = false;
 
-        tab.setGravity(Gravity.CENTER);
-        tab.setPadding(dp(12), 0, dp(12), 0);
-        tab.setBackgroundColor(BG);
+        modified = false;
 
-        tabs.addView(tab, lp(-2, 38));
-
-        scroll.addView(tabs);
-
-        editorArea.addView(scroll, lp(-1, 38));
-
-        View divider = new View(this);
-        divider.setBackgroundColor(BORDER);
-
-        editorArea.addView(divider, lp(-1, 1));
+        updateFileTitle();
+        refreshTabs();
     }
 
-    // LINE NUMBERS
+    private void refreshTabs() {
+        tabsPanel.removeAllViews();
 
-    private void updateLineNumbers() {
-        if (editor == null || lineNumberView == null) {
+        for (int i = 0; i < openTabs.size(); i++) {
+            final int index = i;
+
+            TextView tab = button(
+                    openTabs.get(i).name + "  ×"
+            );
+
+            tab.setBackgroundColor(
+                    i == selectedTab ? BG : DARK
+            );
+
+            tab.setTextColor(
+                    i == selectedTab ? WHITE : TEXT
+            );
+
+            tab.setOnClickListener(v -> selectTab(index));
+
+            tab.setOnLongClickListener(v -> {
+                closeTab(index);
+                return true;
+            });
+
+            tabsPanel.addView(tab, lp(-2, 38));
+        }
+    }
+
+    private void closeTab(int index) {
+        if (index < 0 || index >= openTabs.size()) return;
+
+        if (index == selectedTab && modified) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Unsaved changes")
+                    .setMessage("Сохранить изменения перед закрытием?")
+                    .setPositiveButton("Save", (d, w) -> {
+                        saveCurrentFile();
+                        removeTab(index);
+                    })
+                    .setNegativeButton("Discard", (d, w) ->
+                            removeTab(index))
+                    .setNeutralButton("Cancel", null)
+                    .show();
+        } else {
+            removeTab(index);
+        }
+    }
+
+    private void removeTab(int index) {
+        openTabs.remove(index);
+
+        if (openTabs.isEmpty()) {
+            selectedTab = -1;
+            currentFileUri = null;
+            editor.setText("");
+            fileTitle.setText("No file opened");
+        } else {
+            selectedTab = Math.min(index, openTabs.size() - 1);
+            selectTab(selectedTab);
+        }
+
+        refreshTabs();
+    }
+
+    private void updateFileTitle() {
+        if (selectedTab < 0 || selectedTab >= openTabs.size()) {
+            fileTitle.setText("No file opened");
             return;
         }
 
-        int count = editor.getLineCount();
+        String name = openTabs.get(selectedTab).name;
 
-        StringBuilder numbers = new StringBuilder();
-
-        for (int i = 1; i <= count; i++) {
-            numbers.append(i);
-
-            if (i < count) {
-                numbers.append("\n");
-            }
-        }
-
-        lineNumberView.setText(numbers.toString());
-    }
-
-    // SYNTAX HIGHLIGHTING
-
-    private void highlightCode(Editable editable) {
-        ForegroundColorSpan[] spans =
-                editable.getSpans(
-                        0,
-                        editable.length(),
-                        ForegroundColorSpan.class
-                );
-
-        for (ForegroundColorSpan span : spans) {
-            editable.removeSpan(span);
-        }
-
-        applyPattern(
-                editable,
-                "\\b(def|class|return|if|else|elif|for|while|"
-                        + "in|import|from|as|try|except|finally|"
-                        + "with|pass|break|continue|and|or|not|"
-                        + "is|lambda|yield|raise|global|nonlocal)\\b",
-                PURPLE
-        );
-
-        applyPattern(
-                editable,
-                "\\b(True|False|None)\\b",
-                ORANGE
-        );
-
-        applyPattern(
-                editable,
-                "\\b(print|len|range|str|int|float|list|dict|"
-                        + "set|tuple|open|input|type|super)\\b",
-                BLUE
-        );
-
-        applyPattern(
-                editable,
-                "\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",
-                GREEN
-        );
-
-        applyPattern(
-                editable,
-                "#[^\\n]*",
-                Color.rgb(128, 128, 128)
-        );
-
-        applyPattern(
-                editable,
-                "\\b[0-9]+(\\.[0-9]+)?\\b",
-                YELLOW
+        fileTitle.setText(
+                "  " + name + (modified ? "  ●" : "")
         );
     }
 
-    private void applyPattern(
-            Editable editable,
-            String expression,
-            int color
-    ) {
-        Pattern pattern = Pattern.compile(expression);
-        Matcher matcher = pattern.matcher(editable);
+    private void switchTab(int direction) {
+        if (openTabs.isEmpty()) return;
 
-        while (matcher.find()) {
-            editable.setSpan(
-                    new ForegroundColorSpan(color),
-                    matcher.start(),
-                    matcher.end(),
-                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
-            );
-        }
+        int next = selectedTab + direction;
+
+        if (next < 0) next = openTabs.size() - 1;
+        if (next >= openTabs.size()) next = 0;
+
+        selectTab(next);
     }
 
-    // BOTTOM BAR
-
-    private void buildBottomBar() {
-        HorizontalScrollView scroll =
-                new HorizontalScrollView(this);
-
-        scroll.setHorizontalScrollBarEnabled(false);
-        scroll.setBackgroundColor(DARK);
-
-        LinearLayout bottom = new LinearLayout(this);
-        bottom.setOrientation(LinearLayout.HORIZONTAL);
-
-        String[] items = {
-                "Problems",
-                "Run",
-                "Debug",
-                "Terminal",
-                "Python Packages",
-                "TODO",
-                "Services"
-        };
-
-        for (String name : items) {
-            TextView button = makeButton(name);
-
-            button.setOnClickListener(v -> {
-                if (name.equals("Terminal")
-                        || name.equals("Run")) {
-                    showTerminal();
-                } else {
-                    toast(name + " пока не реализован");
-                }
-            });
-
-            bottom.addView(button, lp(-2, 39));
-        }
-
-        scroll.addView(bottom);
-        mainLayout.addView(scroll, lp(-1, 39));
-    }
-
-    // FLOATING TERMINAL
+    // TERMINAL
 
     private void buildTerminal() {
         terminalPanel = new LinearLayout(this);
-
         terminalPanel.setOrientation(LinearLayout.VERTICAL);
-        terminalPanel.setBackground(
-                makeBorder(DARK, BORDER, 7)
-        );
-        terminalPanel.setElevation(dp(12));
+        terminalPanel.setBackgroundColor(DARK);
 
-        terminalWidth = dp(430);
-        terminalHeight = dp(270);
+        LinearLayout header = new LinearLayout(this);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+        header.setBackgroundColor(PANEL);
+        header.setPadding(dp(10), 0, dp(5), 0);
 
-        LinearLayout titleBar = new LinearLayout(this);
+        TextView title = text("TERMINAL", 11, WHITE);
+        title.setTypeface(null, Typeface.BOLD);
 
-        titleBar.setOrientation(LinearLayout.HORIZONTAL);
-        titleBar.setGravity(Gravity.CENTER_VERTICAL);
-        titleBar.setPadding(dp(10), 0, dp(5), 0);
-        titleBar.setBackgroundColor(PANEL);
+        header.addView(title, new LinearLayout.LayoutParams(
+                0, dp(38), 1
+        ));
 
-        terminalTitle = makeText("Terminal", 12, WHITE);
-        terminalTitle.setTypeface(null, Typeface.BOLD);
+        TextView close = button("×");
+        close.setOnClickListener(v -> toggleTerminal());
+        header.addView(close, lp(40, 36));
 
-        titleBar.addView(
-                terminalTitle,
-                new LinearLayout.LayoutParams(
-                        0,
-                        -1,
-                        1
-                )
-        );
+        terminalPanel.addView(header, lp(-1, 38));
 
-        TextView minimize = makeButton("—");
-
-        minimize.setOnClickListener(v ->
-                terminalPanel.setVisibility(View.GONE)
-        );
-
-        titleBar.addView(minimize, lp(35, 38));
-
-        TextView close = makeButton("×");
-
-        close.setOnClickListener(v ->
-                terminalPanel.setVisibility(View.GONE)
-        );
-
-        titleBar.addView(close, lp(35, 38));
-
-        terminalPanel.addView(titleBar, lp(-1, 39));
-
-        // DRAG TERMINAL
-
-        titleBar.setOnTouchListener((v, event) -> {
-            switch (event.getAction()) {
-
-                case MotionEvent.ACTION_DOWN:
-                    dragX = event.getRawX();
-                    dragY = event.getRawY();
-
-                    panelX = terminalPanel.getX();
-                    panelY = terminalPanel.getY();
-
-                    return true;
-
-                case MotionEvent.ACTION_MOVE:
-                    float dx = event.getRawX() - dragX;
-                    float dy = event.getRawY() - dragY;
-
-                    float maxX = Math.max(
-                            0,
-                            stage.getWidth()
-                                    - terminalPanel.getWidth()
-                    );
-
-                    float maxY = Math.max(
-                            0,
-                            stage.getHeight()
-                                    - terminalPanel.getHeight()
-                    );
-
-                    terminalPanel.setX(
-                            Math.max(
-                                    0,
-                                    Math.min(maxX, panelX + dx)
-                            )
-                    );
-
-                    terminalPanel.setY(
-                            Math.max(
-                                    0,
-                                    Math.min(maxY, panelY + dy)
-                            )
-                    );
-
-                    return true;
-            }
-
-            return true;
-        });
-
-        View divider = new View(this);
-        divider.setBackgroundColor(BORDER);
-
-        terminalPanel.addView(divider, lp(-1, 1));
-
-        ScrollView outputScroll = new ScrollView(this);
-
-        terminalOutput = makeText(
+        terminalOutput = text(
                 "TCL Python Terminal\nReady.\n",
                 12,
                 TEXT
         );
 
         terminalOutput.setTypeface(Typeface.MONOSPACE);
-        terminalOutput.setGravity(
-                Gravity.TOP | Gravity.LEFT
-        );
+        terminalOutput.setGravity(Gravity.TOP | Gravity.LEFT);
+        terminalOutput.setPadding(dp(12), dp(10), dp(12), dp(10));
         terminalOutput.setTextIsSelectable(true);
 
-        outputScroll.addView(terminalOutput);
+        ScrollView scroll = new ScrollView(this);
+        scroll.addView(terminalOutput);
 
-        terminalPanel.addView(
-                outputScroll,
-                new LinearLayout.LayoutParams(
-                        -1,
-                        0,
-                        1
-                )
-        );
+        terminalPanel.addView(scroll, new LinearLayout.LayoutParams(
+                -1, 0, 1
+        ));
 
-        TextView resize = makeText("◢", 17, TEXT);
-
-        resize.setGravity(
-                Gravity.RIGHT | Gravity.CENTER_VERTICAL
-        );
-
-        resize.setPadding(0, 0, dp(8), 0);
-        resize.setBackgroundColor(PANEL);
-
-        terminalPanel.addView(resize, lp(-1, 28));
-
-        // RESIZE TERMINAL
-
-        resize.setOnTouchListener((v, event) -> {
-            switch (event.getAction()) {
-
-                case MotionEvent.ACTION_DOWN:
-                    resizeX = event.getRawX();
-                    resizeY = event.getRawY();
-
-                    startWidth = terminalPanel.getWidth();
-                    startHeight = terminalPanel.getHeight();
-
-                    return true;
-
-                case MotionEvent.ACTION_MOVE:
-                    int width = startWidth
-                            + (int) (event.getRawX() - resizeX);
-
-                    int height = startHeight
-                            + (int) (event.getRawY() - resizeY);
-
-                    int minWidth = dp(260);
-                    int minHeight = dp(160);
-
-                    int maxWidth = Math.max(
-                            minWidth,
-                            stage.getWidth()
-                    );
-
-                    int maxHeight = Math.max(
-                            minHeight,
-                            stage.getHeight()
-                    );
-
-                    terminalWidth = Math.max(
-                            minWidth,
-                            Math.min(maxWidth, width)
-                    );
-
-                    terminalHeight = Math.max(
-                            minHeight,
-                            Math.min(maxHeight, height)
-                    );
-
-                    ViewGroup.LayoutParams params =
-                            terminalPanel.getLayoutParams();
-
-                    params.width = terminalWidth;
-                    params.height = terminalHeight;
-
-                    terminalPanel.setLayoutParams(params);
-
-                    return true;
-            }
-
-            return true;
-        });
-
-        FrameLayout.LayoutParams params =
-                new FrameLayout.LayoutParams(
-                        terminalWidth,
-                        terminalHeight,
-                        Gravity.TOP | Gravity.RIGHT
-                );
-
-        params.setMargins(0, dp(75), dp(12), 0);
-
-        stage.addView(terminalPanel, params);
+        root.addView(terminalPanel, lp(-1, 190));
     }
 
-    private void showTerminal() {
-        terminalPanel.setVisibility(View.VISIBLE);
-        terminalPanel.bringToFront();
+    private void toggleTerminal() {
+        terminalVisible = !terminalVisible;
+
+        terminalPanel.setVisibility(
+                terminalVisible ? View.VISIBLE : View.GONE
+        );
     }
 
-    // RUN PYTHON
+    // PYTHON EXECUTION
 
     private void runPython() {
-        showTerminal();
+        if (selectedTab >= 0) {
+            saveCurrentFile();
+        }
 
         String code = editor.getText().toString();
 
-        terminalTitle.setText("Run: main.py");
+        if (code.trim().isEmpty()) {
+            toast("Редактор пустой");
+            return;
+        }
+
+        if (!terminalVisible) {
+            toggleTerminal();
+        }
+
         terminalOutput.setText("Starting Python...\n");
 
-        try {
-            if (!Python.isStarted()) {
-                Python.start(new AndroidPlatform(this));
+        new Thread(() -> {
+            String result;
+
+            try {
+                if (!Python.isStarted()) {
+                    Python.start(new AndroidPlatform(this));
+                }
+
+                result = Python.getInstance()
+                        .getModule("main")
+                        .callAttr("run", code)
+                        .toString();
+
+            } catch (Exception e) {
+                result = "Python error:\n" + e.toString();
             }
 
-            String result = Python.getInstance()
-                    .getModule("main")
-                    .callAttr("run", code)
-                    .toString();
+            final String output = result;
 
-            terminalOutput.setText(
-                    ">>> Running main.py\n\n"
-                            + result
-                            + "\n\nProcess finished."
+            runOnUiThread(() ->
+                    terminalOutput.setText(
+                            ">>> Running Python\n\n"
+                                    + output
+                                    + "\n\nProcess finished."
+                    )
             );
-
-        } catch (Exception e) {
-            terminalOutput.setText(
-                    "Python execution error:\n"
-                            + e.toString()
-            );
-        }
+        }).start();
     }
 
-    // COPY
+    // KEYBOARD SHORTCUTS
 
-    private void copySelectedText() {
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event) {
+        if (event.getAction() == KeyEvent.ACTION_DOWN
+                && event.isCtrlPressed()) {
+
+            int key = event.getKeyCode();
+
+            if (key == KeyEvent.KEYCODE_J) {
+                toggleTerminal();
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_S) {
+                saveCurrentFile();
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_N) {
+                createFile();
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_O) {
+                chooseProject();
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_R) {
+                runPython();
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_TAB) {
+                switchTab(1);
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_C) {
+                copyText();
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_V) {
+                pasteText();
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_A) {
+                editor.selectAll();
+                return true;
+            }
+
+            if (key == KeyEvent.KEYCODE_W) {
+                closeTab(selectedTab);
+                return true;
+            }
+        }
+
+        return super.dispatchKeyEvent(event);
+    }
+
+    // COPY / PASTE
+
+    private void copyText() {
         int start = editor.getSelectionStart();
         int end = editor.getSelectionEnd();
 
@@ -913,29 +1351,21 @@ public class MainActivity extends Activity {
             return;
         }
 
-        String selected = editor.getText()
+        String value = editor.getText()
                 .subSequence(
                         Math.min(start, end),
                         Math.max(start, end)
-                )
-                .toString();
+                ).toString();
 
         ClipboardManager clipboard =
                 (ClipboardManager) getSystemService(
                         Context.CLIPBOARD_SERVICE
                 );
 
-        ClipData clip = ClipData.newPlainText(
-                "Python code",
-                selected
+        clipboard.setPrimaryClip(
+                ClipData.newPlainText("Python", value)
         );
-
-        clipboard.setPrimaryClip(clip);
-
-        toast("Текст скопирован");
     }
-
-    // PASTE
 
     private void pasteText() {
         ClipboardManager clipboard =
@@ -943,16 +1373,13 @@ public class MainActivity extends Activity {
                         Context.CLIPBOARD_SERVICE
                 );
 
-        if (clipboard == null
-                || !clipboard.hasPrimaryClip()) {
+        if (clipboard == null || !clipboard.hasPrimaryClip()) {
             return;
         }
 
-        ClipData.Item item = clipboard
-                .getPrimaryClip()
-                .getItemAt(0);
-
-        CharSequence pasted = item.coerceToText(this);
+        CharSequence value = clipboard.getPrimaryClip()
+                .getItemAt(0)
+                .coerceToText(this);
 
         int start = Math.max(0, editor.getSelectionStart());
         int end = Math.max(0, editor.getSelectionEnd());
@@ -960,97 +1387,149 @@ public class MainActivity extends Activity {
         editor.getText().replace(
                 Math.min(start, end),
                 Math.max(start, end),
-                pasted
+                value
         );
     }
 
-    // MENUS
+    // NAVIGATION
 
-    private void showMenu(String menuName, View anchor) {
-        PopupMenu popup = new PopupMenu(this, anchor);
+    private void goToLine() {
+        EditText input = new EditText(this);
+        input.setInputType(
+                android.text.InputType.TYPE_CLASS_NUMBER
+        );
+        input.setHint("Line number");
 
-        if (menuName.equals("File")) {
-            popup.getMenu().add("New File");
-            popup.getMenu().add("Open");
-            popup.getMenu().add("Save");
-            popup.getMenu().add("Save All");
+        new AlertDialog.Builder(this)
+                .setTitle("Go to line")
+                .setView(input)
+                .setPositiveButton("Go", (d, w) -> {
+                    try {
+                        int line = Integer.parseInt(
+                                input.getText().toString()
+                        );
 
-        } else if (menuName.equals("Edit")) {
-            popup.getMenu().add("Copy");
-            popup.getMenu().add("Paste");
-            popup.getMenu().add("Select All");
-            popup.getMenu().add("Undo");
+                        String[] lines = editor.getText()
+                                .toString().split("\n", -1);
 
-        } else if (menuName.equals("Run")) {
-            popup.getMenu().add("Run 'main.py'");
-            popup.getMenu().add("Debug");
+                        int position = 0;
 
-        } else {
-            popup.getMenu().add("Settings");
-            popup.getMenu().add("About TCL Python");
-        }
+                        for (int i = 0;
+                             i < Math.min(line - 1, lines.length);
+                             i++) {
+                            position += lines[i].length() + 1;
+                        }
 
-        popup.setOnMenuItemClickListener(item -> {
-            String name = item.getTitle().toString();
+                        position = Math.min(position, editor.length());
+                        editor.setSelection(position);
 
-            switch (name) {
-
-                case "Copy":
-                    copySelectedText();
-                    break;
-
-                case "Paste":
-                    pasteText();
-                    break;
-
-                case "Select All":
-                    editor.selectAll();
-                    break;
-
-                case "Run 'main.py'":
-                    runPython();
-                    break;
-
-                case "Save":
-                case "Save All":
-                case "Open":
-                case "New File":
-                    toast(name + " пока не реализовано");
-                    break;
-
-                case "Debug":
-                    toast("Отладчик пока не реализован");
-                    break;
-
-                case "About TCL Python":
-                    new AlertDialog.Builder(this)
-                            .setTitle("TCL Python")
-                            .setMessage(
-                                    "Python IDE for Android\n"
-                                            + "Darcula interface"
-                            )
-                            .setPositiveButton("OK", null)
-                            .show();
-                    break;
-
-                default:
-                    toast(name + " пока не реализовано");
-                    break;
-            }
-
-            return true;
-        });
-
-        popup.show();
+                    } catch (Exception e) {
+                        toast("Неверный номер строки");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
     }
 
-    // TOAST
+    // PACKAGES
 
-    private void toast(String message) {
-        Toast.makeText(
-                this,
-                message,
-                Toast.LENGTH_SHORT
-        ).show();
+    private void showPackagesInfo() {
+        new AlertDialog.Builder(this)
+                .setTitle("Python Packages")
+                .setMessage(
+                        "Python работает через Chaquopy.\n\n"
+                                + "Установка сторонних библиотек "
+                                + "зависит от их совместимости с Android "
+                                + "и конфигурации сборки проекта.\n\n"
+                                + "Полноценный менеджер пакетов "
+                                + "будет добавлен отдельно."
+                )
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    // SETTINGS
+
+    private void showSettings() {
+        new AlertDialog.Builder(this)
+                .setTitle("Editor Settings")
+                .setItems(
+                        new String[]{
+                                "Font size",
+                                "Show keyboard",
+                                "Darcula theme"
+                        },
+                        (dialog, which) -> {
+                            if (which == 0) {
+                                changeFontSize();
+                            } else if (which == 1) {
+                                editor.requestFocus();
+
+                                InputMethodManager imm =
+                                        (InputMethodManager)
+                                                getSystemService(
+                                                        INPUT_METHOD_SERVICE
+                                                );
+
+                                imm.showSoftInput(
+                                        editor,
+                                        InputMethodManager.SHOW_IMPLICIT
+                                );
+                            } else {
+                                toast("Darcula уже включена");
+                            }
+                        }
+                )
+                .show();
+    }
+
+    private void changeFontSize() {
+        EditText input = new EditText(this);
+        input.setInputType(
+                android.text.InputType.TYPE_CLASS_NUMBER
+        );
+        input.setText("14");
+
+        new AlertDialog.Builder(this)
+                .setTitle("Font size")
+                .setView(input)
+                .setPositiveButton("Apply", (d, w) -> {
+                    try {
+                        int size = Integer.parseInt(
+                                input.getText().toString()
+                        );
+
+                        if (size >= 8 && size <= 30) {
+                            editor.setTextSize(size);
+                        } else {
+                            toast("Размер должен быть от 8 до 30");
+                        }
+
+                    } catch (Exception e) {
+                        toast("Неверный размер");
+                    }
+                })
+                .setNegativeButton("Cancel", null)
+                .show();
+    }
+
+    // STATUS BAR
+
+    private void buildStatusBar() {
+        LinearLayout status = new LinearLayout(this);
+        status.setOrientation(LinearLayout.HORIZONTAL);
+        status.setGravity(Gravity.CENTER_VERTICAL);
+        status.setPadding(dp(8), 0, dp(8), 0);
+        status.setBackgroundColor(PANEL);
+
+        TextView left = text("TCL Python", 10, TEXT);
+        status.addView(left, new LinearLayout.LayoutParams(
+                0, dp(27), 1
+        ));
+
+        TextView right = text("Python 3.13   UTF-8", 10, TEXT);
+        status.addView(right, lp(-2, 27));
+
+        root.addView(status, lp(-1, 27));
     }
 }
