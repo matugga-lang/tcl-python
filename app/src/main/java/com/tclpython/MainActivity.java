@@ -124,7 +124,7 @@ public class MainActivity extends Activity {
         ));
 
         root.addView(workspace, new LinearLayout.LayoutParams(
-            LinearLayout.MATCH_PARENT, 0, 1
+            LinearLayout.LayoutParams.MATCH_PARENT, 0, 1
         ));
 
         run.setOnClickListener(v -> {
