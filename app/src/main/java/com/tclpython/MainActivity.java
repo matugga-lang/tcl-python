@@ -14,12 +14,15 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Bundle;
 import android.provider.DocumentsContract;
+import android.text.Editable;
+import android.text.Spannable;
+import android.text.TextWatcher;
+import android.text.style.ForegroundColorSpan;
 import android.view.Gravity;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
-import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
-import android.content.ContentValues;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.HorizontalScrollView;
@@ -37,10 +40,14 @@ import java.io.InputStreamReader;
 import java.io.OutputStream;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 public class MainActivity extends Activity {
 
-    // COLORS
+    // ==========================================
+    // COLORS - TCL PYTHON DARCULA
+    // ==========================================
 
     private final int BG = Color.rgb(43, 43, 43);
     private final int PANEL = Color.rgb(49, 51, 53);
@@ -51,29 +58,37 @@ public class MainActivity extends Activity {
     private final int BLUE = Color.rgb(104, 151, 187);
     private final int GREEN = Color.rgb(106, 135, 89);
     private final int ORANGE = Color.rgb(204, 120, 50);
+    private final int PURPLE = Color.rgb(152, 118, 170);
+    private final int YELLOW = Color.rgb(204, 167, 0);
 
+    // ==========================================
     // MAIN UI
+    // ==========================================
 
+    private FrameLayout stage;
     private LinearLayout root;
+
     private LinearLayout projectPanel;
     private LinearLayout editorPanel;
     private LinearLayout terminalPanel;
     private LinearLayout tabsPanel;
 
-    private FrameLayout stage;
-
     private EditText editor;
+
     private TextView terminalOutput;
     private TextView fileTitle;
     private TextView projectTitle;
 
+    // ==========================================
     // FILE SYSTEM
+    // ==========================================
 
     private Uri projectUri;
     private Uri currentDirectoryUri;
     private Uri currentFileUri;
 
     private final List<OpenTab> openTabs = new ArrayList<>();
+
     private int selectedTab = -1;
 
     private static class OpenTab {
@@ -88,16 +103,22 @@ public class MainActivity extends Activity {
         }
     }
 
-    // EDITOR STATE
+    // ==========================================
+    // STATE
+    // ==========================================
 
     private boolean loadingText = false;
     private boolean modified = false;
-
-    // TERMINAL
-
     private boolean terminalVisible = false;
 
-    // DIMENSIONS
+    private float dragStartX;
+    private float dragStartY;
+    private float terminalStartX;
+    private float terminalStartY;
+
+    // ==========================================
+    // HELPERS
+    // ==========================================
 
     private int dp(float value) {
         return (int) (
@@ -148,7 +169,9 @@ public class MainActivity extends Activity {
         Toast.makeText(this, message, Toast.LENGTH_SHORT).show();
     }
 
+    // ==========================================
     // START
+    // ==========================================
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -161,7 +184,9 @@ public class MainActivity extends Activity {
         loadSavedProject();
     }
 
+    // ==========================================
     // MAIN INTERFACE
+    // ==========================================
 
     private void buildInterface() {
         stage = new FrameLayout(this);
@@ -171,7 +196,10 @@ public class MainActivity extends Activity {
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
 
-        stage.addView(root, new FrameLayout.LayoutParams(-1, -1));
+        stage.addView(
+                root,
+                new FrameLayout.LayoutParams(-1, -1)
+        );
 
         buildMenu();
         buildToolbar();
@@ -181,11 +209,12 @@ public class MainActivity extends Activity {
 
         setContentView(stage);
 
-        // Terminal starts closed.
         terminalPanel.setVisibility(View.GONE);
     }
 
+    // ==========================================
     // MENU
+    // ==========================================
 
     private void buildMenu() {
         HorizontalScrollView scroll = new HorizontalScrollView(this);
@@ -220,11 +249,9 @@ public class MainActivity extends Activity {
                 popup.getMenu().add("New Folder");
                 popup.getMenu().add("Open Project");
                 popup.getMenu().add("Save");
-                popup.getMenu().add("Save All");
                 break;
 
             case "Edit":
-                popup.getMenu().add("Undo");
                 popup.getMenu().add("Copy");
                 popup.getMenu().add("Paste");
                 popup.getMenu().add("Select All");
@@ -237,7 +264,6 @@ public class MainActivity extends Activity {
 
             case "Run":
                 popup.getMenu().add("Run");
-                popup.getMenu().add("Stop");
                 break;
 
             case "Navigate":
@@ -257,8 +283,7 @@ public class MainActivity extends Activity {
         }
 
         popup.setOnMenuItemClickListener(item -> {
-            String action = item.getTitle().toString();
-            handleMenuAction(action);
+            handleMenuAction(item.getTitle().toString());
             return true;
         });
 
@@ -280,7 +305,6 @@ public class MainActivity extends Activity {
                 break;
 
             case "Save":
-            case "Save All":
                 saveCurrentFile();
                 break;
 
@@ -296,10 +320,6 @@ public class MainActivity extends Activity {
                 editor.selectAll();
                 break;
 
-            case "Undo":
-                toast("Используй Ctrl + Z");
-                break;
-
             case "Project":
                 projectPanel.setVisibility(
                         projectPanel.getVisibility() == View.VISIBLE
@@ -313,10 +333,6 @@ public class MainActivity extends Activity {
 
             case "Run":
                 runPython();
-                break;
-
-            case "Stop":
-                toast("Нет активного процесса");
                 break;
 
             case "Go to line":
@@ -342,14 +358,19 @@ public class MainActivity extends Activity {
             case "About TCL Python":
                 new AlertDialog.Builder(this)
                         .setTitle("TCL Python IDE")
-                        .setMessage("TCL Python IDE 2.0\nPython development for Android.")
+                        .setMessage(
+                                "TCL Python IDE 2.0\n"
+                                        + "Python development for Android."
+                        )
                         .setPositiveButton("OK", null)
                         .show();
                 break;
         }
     }
 
+    // ==========================================
     // TOOLBAR
+    // ==========================================
 
     private void buildToolbar() {
         LinearLayout bar = new LinearLayout(this);
@@ -360,19 +381,23 @@ public class MainActivity extends Activity {
 
         TextView logo = text("  TCL Python", 14, WHITE);
         logo.setTypeface(null, Typeface.BOLD);
+
         bar.addView(logo, lp(-2, 46));
 
         View spacer = new View(this);
-        bar.addView(spacer, new LinearLayout.LayoutParams(0, 1, 1));
+
+        bar.addView(spacer, new LinearLayout.LayoutParams(
+                0, 1, 1
+        ));
 
         TextView newFile = button("+");
         newFile.setTextColor(BLUE);
         newFile.setOnClickListener(v -> createFile());
         bar.addView(newFile, lp(38, 42));
 
-        TextView save = button("💾");
+        TextView save = button("Save");
         save.setOnClickListener(v -> saveCurrentFile());
-        bar.addView(save, lp(42, 42));
+        bar.addView(save, lp(-2, 42));
 
         TextView run = button("▶");
         run.setTextColor(GREEN);
@@ -386,7 +411,9 @@ public class MainActivity extends Activity {
         root.addView(bar, lp(-1, 46));
     }
 
+    // ==========================================
     // WORKSPACE
+    // ==========================================
 
     private void buildWorkspace() {
         LinearLayout workspace = new LinearLayout(this);
@@ -405,6 +432,7 @@ public class MainActivity extends Activity {
 
         View divider = new View(this);
         divider.setBackgroundColor(BORDER);
+
         workspace.addView(divider, lp(1, -1));
 
         editorPanel = new LinearLayout(this);
@@ -422,7 +450,9 @@ public class MainActivity extends Activity {
         ));
     }
 
+    // ==========================================
     // PROJECT PANEL
+    // ==========================================
 
     private void buildProjectPanel() {
         LinearLayout header = new LinearLayout(this);
@@ -448,18 +478,18 @@ public class MainActivity extends Activity {
         projectPanel.addView(header, lp(-1, 38));
 
         ScrollView scroll = new ScrollView(this);
+
         LinearLayout tree = new LinearLayout(this);
         tree.setOrientation(LinearLayout.VERTICAL);
         tree.setPadding(0, dp(5), 0, dp(10));
 
-        tree.setTag("project_tree");
-
         scroll.addView(tree);
+
         projectPanel.addView(scroll, new LinearLayout.LayoutParams(
                 -1, 0, 1
         ));
 
-        TextView open = button("＋ Open project folder");
+        TextView open = button("+ Open project folder");
         open.setTextColor(BLUE);
         open.setOnClickListener(v -> chooseProject());
 
@@ -481,8 +511,10 @@ public class MainActivity extends Activity {
                     12,
                     TEXT
             );
+
             empty.setGravity(Gravity.TOP);
             empty.setPadding(dp(8), dp(12), dp(5), 0);
+
             tree.addView(empty, lp(-1, 90));
             return;
         }
@@ -492,6 +524,7 @@ public class MainActivity extends Activity {
         TextView rootItem = text("▾  " + name, 12, WHITE);
         rootItem.setTypeface(null, Typeface.BOLD);
         rootItem.setPadding(dp(8), 0, 0, 0);
+
         tree.addView(rootItem, lp(-1, 32));
 
         addDirectoryContents(tree, projectUri, 1);
@@ -502,7 +535,7 @@ public class MainActivity extends Activity {
             Uri directory,
             int depth
     ) {
-        if (depth > 4) return;
+        if (depth > 3) return;
 
         List<Uri> children = listChildren(directory);
 
@@ -511,9 +544,7 @@ public class MainActivity extends Activity {
             boolean folder = isDirectory(child);
 
             TextView item = text(
-                    (folder ? "▸  " : "   ")
-                            + (folder ? "📁 " : "🐍 ")
-                            + name,
+                    (folder ? "▸  📁 " : "   🐍 ") + name,
                     11,
                     folder ? TEXT : BLUE
             );
@@ -524,7 +555,7 @@ public class MainActivity extends Activity {
             item.setOnClickListener(v -> {
                 if (folder) {
                     currentDirectoryUri = child;
-                    refreshProjectTree();
+                    toast("Папка выбрана: " + name);
                 } else {
                     openFile(child);
                 }
@@ -536,15 +567,33 @@ public class MainActivity extends Activity {
             });
 
             parent.addView(item, lp(-1, 29));
+
+            if (folder && depth < 2) {
+                addDirectoryContents(parent, child, depth + 1);
+            }
         }
+    }
+
+    private Uri documentUri(Uri uri) {
+        if (projectUri != null && uri.equals(projectUri)) {
+            String id = DocumentsContract.getTreeDocumentId(projectUri);
+
+            return DocumentsContract.buildDocumentUriUsingTree(
+                    projectUri,
+                    id
+            );
+        }
+
+        return uri;
     }
 
     private List<Uri> listChildren(Uri directory) {
         List<Uri> result = new ArrayList<>();
 
         try {
-            String documentId =
-                    DocumentsContract.getDocumentId(directory);
+            String documentId = DocumentsContract.getDocumentId(
+                    documentUri(directory)
+            );
 
             Uri childrenUri =
                     DocumentsContract.buildChildDocumentsUriUsingTree(
@@ -587,8 +636,12 @@ public class MainActivity extends Activity {
 
     private boolean isDirectory(Uri uri) {
         try {
-            String type = getContentResolver().getType(uri);
+            String type = getContentResolver().getType(
+                    documentUri(uri)
+            );
+
             return DocumentsContract.Document.MIME_TYPE_DIR.equals(type);
+
         } catch (Exception e) {
             return false;
         }
@@ -596,7 +649,7 @@ public class MainActivity extends Activity {
 
     private String getDisplayName(Uri uri) {
         try (Cursor cursor = getContentResolver().query(
-                uri,
+                documentUri(uri),
                 new String[]{
                         DocumentsContract.Document.COLUMN_DISPLAY_NAME
                 },
@@ -607,6 +660,7 @@ public class MainActivity extends Activity {
             if (cursor != null && cursor.moveToFirst()) {
                 return cursor.getString(0);
             }
+
         } catch (Exception ignored) {
         }
 
@@ -614,9 +668,11 @@ public class MainActivity extends Activity {
     }
 
     private void showFileActions(Uri uri, boolean folder) {
-        String[] actions = folder
-                ? new String[]{"Open", "Rename", "Delete"}
-                : new String[]{"Open", "Rename", "Delete"};
+        String[] actions = {
+                "Open",
+                "Rename",
+                "Delete"
+        };
 
         new AlertDialog.Builder(this)
                 .setTitle(getDisplayName(uri))
@@ -624,7 +680,7 @@ public class MainActivity extends Activity {
                     if (which == 0) {
                         if (folder) {
                             currentDirectoryUri = uri;
-                            refreshProjectTree();
+                            toast("Папка выбрана");
                         } else {
                             openFile(uri);
                         }
@@ -637,7 +693,9 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ==========================================
     // OPEN PROJECT
+    // ==========================================
 
     private void chooseProject() {
         Intent intent = new Intent(
@@ -676,11 +734,15 @@ public class MainActivity extends Activity {
 
                 projectUri = uri;
                 currentDirectoryUri = uri;
+
                 openTabs.clear();
                 selectedTab = -1;
                 currentFileUri = null;
 
+                loadingText = true;
                 editor.setText("");
+                loadingText = false;
+
                 fileTitle.setText("No file opened");
 
                 getPreferences(MODE_PRIVATE)
@@ -712,15 +774,21 @@ public class MainActivity extends Activity {
             projectUri = Uri.parse(saved);
             currentDirectoryUri = projectUri;
 
-            getContentResolver().query(
-                    projectUri,
+            Uri rootDocument = documentUri(projectUri);
+
+            try (Cursor cursor = getContentResolver().query(
+                    rootDocument,
                     new String[]{
                             DocumentsContract.Document.COLUMN_DOCUMENT_ID
                     },
                     null,
                     null,
                     null
-            ).close();
+            )) {
+                if (cursor == null || !cursor.moveToFirst()) {
+                    throw new Exception("Project unavailable");
+                }
+            }
 
             refreshProjectTree();
 
@@ -731,7 +799,9 @@ public class MainActivity extends Activity {
         }
     }
 
-    // FILE CREATION
+    // ==========================================
+    // CREATE FILE
+    // ==========================================
 
     private void createFile() {
         if (projectUri == null) {
@@ -799,8 +869,9 @@ public class MainActivity extends Activity {
             String name
     ) {
         try {
-            String parentId =
-                    DocumentsContract.getDocumentId(directory);
+            String parentId = DocumentsContract.getDocumentId(
+                    documentUri(directory)
+            );
 
             Uri result = DocumentsContract.createDocument(
                     getContentResolver(),
@@ -827,7 +898,9 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ==========================================
     // OPEN FILE
+    // ==========================================
 
     private void openFile(Uri uri) {
         for (int i = 0; i < openTabs.size(); i++) {
@@ -852,12 +925,14 @@ public class MainActivity extends Activity {
     private String readFile(Uri uri) throws Exception {
         StringBuilder result = new StringBuilder();
 
-        try (InputStream input =
-                     getContentResolver().openInputStream(uri);
-             BufferedReader reader = new BufferedReader(
-                     new InputStreamReader(input, "UTF-8")
-             )) {
+        try (
+                InputStream input =
+                        getContentResolver().openInputStream(uri);
 
+                BufferedReader reader = new BufferedReader(
+                        new InputStreamReader(input, "UTF-8")
+                )
+        ) {
             String line;
 
             while ((line = reader.readLine()) != null) {
@@ -868,7 +943,9 @@ public class MainActivity extends Activity {
         return result.toString();
     }
 
+    // ==========================================
     // SAVE FILE
+    // ==========================================
 
     private void saveCurrentFile() {
         if (selectedTab < 0 || selectedTab >= openTabs.size()) {
@@ -906,7 +983,9 @@ public class MainActivity extends Activity {
         }
     }
 
+    // ==========================================
     // RENAME
+    // ==========================================
 
     private void renameItem(Uri uri) {
         EditText input = new EditText(this);
@@ -940,6 +1019,7 @@ public class MainActivity extends Activity {
                             refreshProjectTree();
                             refreshTabs();
                             updateFileTitle();
+
                             toast("Renamed");
                         }
 
@@ -951,7 +1031,9 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ==========================================
     // DELETE
+    // ==========================================
 
     private void deleteItem(Uri uri) {
         new AlertDialog.Builder(this)
@@ -975,14 +1057,16 @@ public class MainActivity extends Activity {
                             currentFileUri = null;
                             editor.setText("");
                         } else {
-                            selectTab(Math.min(
+                            selectedTab = Math.min(
                                     selectedTab,
                                     openTabs.size() - 1
-                            ));
+                            );
+                            selectTab(selectedTab);
                         }
 
                         refreshProjectTree();
                         refreshTabs();
+
                         toast("Deleted");
 
                     } catch (Exception e) {
@@ -993,7 +1077,9 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ==========================================
     // EDITOR
+    // ==========================================
 
     private void buildEditor() {
         LinearLayout header = new LinearLayout(this);
@@ -1003,7 +1089,9 @@ public class MainActivity extends Activity {
         tabsPanel = new LinearLayout(this);
         tabsPanel.setOrientation(LinearLayout.HORIZONTAL);
 
-        HorizontalScrollView tabScroll = new HorizontalScrollView(this);
+        HorizontalScrollView tabScroll =
+                new HorizontalScrollView(this);
+
         tabScroll.setHorizontalScrollBarEnabled(false);
         tabScroll.addView(tabsPanel);
 
@@ -1011,15 +1099,18 @@ public class MainActivity extends Activity {
 
         fileTitle = text("No file opened", 11, TEXT);
         fileTitle.setPadding(dp(10), 0, dp(5), 0);
+
         header.addView(fileTitle, lp(-1, 28));
 
         editorPanel.addView(header, lp(-1, 66));
 
         View line = new View(this);
         line.setBackgroundColor(BORDER);
+
         editorPanel.addView(line, lp(-1, 1));
 
         editor = new EditText(this);
+
         editor.setText("");
         editor.setTextColor(WHITE);
         editor.setHint("Start coding in Python...");
@@ -1038,7 +1129,7 @@ public class MainActivity extends Activity {
                         | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
         );
 
-        editor.addTextChangedListener(new android.text.TextWatcher() {
+        editor.addTextChangedListener(new TextWatcher() {
             @Override
             public void beforeTextChanged(
                     CharSequence s, int start, int count, int after
@@ -1055,13 +1146,107 @@ public class MainActivity extends Activity {
             }
 
             @Override
-            public void afterTextChanged(android.text.Editable e) {}
+            public void afterTextChanged(Editable e) {
+                if (!loadingText) {
+                    applySyntaxHighlighting(e);
+                }
+            }
         });
 
         editorPanel.addView(editor, new LinearLayout.LayoutParams(
                 -1, 0, 1
         ));
     }
+
+    // ==========================================
+    // PYTHON SYNTAX HIGHLIGHTING
+    // ==========================================
+
+    private void applySyntaxHighlighting(Editable editable) {
+        ForegroundColorSpan[] oldSpans =
+                editable.getSpans(
+                        0,
+                        editable.length(),
+                        ForegroundColorSpan.class
+                );
+
+        for (ForegroundColorSpan span : oldSpans) {
+            editable.removeSpan(span);
+        }
+
+        String code = editable.toString();
+
+        highlightPattern(
+                editable,
+                code,
+                "\\b(def|class|return|if|elif|else|for|while|"
+                        + "break|continue|pass|import|from|as|"
+                        + "try|except|finally|raise|with|"
+                        + "lambda|yield|global|nonlocal|"
+                        + "assert|del|async|await|in|is|not|and|or)\\b",
+                PURPLE
+        );
+
+        highlightPattern(
+                editable,
+                code,
+                "\\b(True|False|None)\\b",
+                ORANGE
+        );
+
+        highlightPattern(
+                editable,
+                code,
+                "\\b(print|input|len|range|str|int|float|"
+                        + "list|dict|set|tuple|open|type|"
+                        + "super|self|enumerate|zip|map|"
+                        + "filter|sum|min|max|abs|round)\\b",
+                BLUE
+        );
+
+        highlightPattern(
+                editable,
+                code,
+                "\"([^\"\\\\]|\\\\.)*\"|'([^'\\\\]|\\\\.)*'",
+                GREEN
+        );
+
+        highlightPattern(
+                editable,
+                code,
+                "#[^\\n]*",
+                Color.rgb(128, 128, 128)
+        );
+
+        highlightPattern(
+                editable,
+                code,
+                "\\b\\d+(\\.\\d+)?\\b",
+                ORANGE
+        );
+    }
+
+    private void highlightPattern(
+            Editable editable,
+            String code,
+            String expression,
+            int color
+    ) {
+        Matcher matcher = Pattern.compile(expression).matcher(code);
+
+        while (matcher.find()) {
+            editable.setSpan(
+                    new ForegroundColorSpan(color),
+                    matcher.start(),
+                    matcher.end(),
+                    Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+            );
+        }
+    }
+
+    // ==========================================
+    // TABS
+    // ==========================================
 
     private void selectTab(int index) {
         if (index < 0 || index >= openTabs.size()) return;
@@ -1075,11 +1260,14 @@ public class MainActivity extends Activity {
         currentFileUri = openTabs.get(index).uri;
 
         loadingText = true;
+
         editor.setText(openTabs.get(index).content);
         editor.setSelection(editor.length());
-        loadingText = false;
 
+        loadingText = false;
         modified = false;
+
+        applySyntaxHighlighting(editor.getText());
 
         updateFileTitle();
         refreshTabs();
@@ -1103,11 +1291,12 @@ public class MainActivity extends Activity {
                     i == selectedTab ? WHITE : TEXT
             );
 
-            tab.setOnClickListener(v -> selectTab(index));
-
-            tab.setOnLongClickListener(v -> {
-                closeTab(index);
-                return true;
+            tab.setOnClickListener(v -> {
+                if (index == selectedTab) {
+                    closeTab(index);
+                } else {
+                    selectTab(index);
+                }
             });
 
             tabsPanel.addView(tab, lp(-2, 38));
@@ -1120,7 +1309,9 @@ public class MainActivity extends Activity {
         if (index == selectedTab && modified) {
             new AlertDialog.Builder(this)
                     .setTitle("Unsaved changes")
-                    .setMessage("Сохранить изменения перед закрытием?")
+                    .setMessage(
+                            "Сохранить изменения перед закрытием?"
+                    )
                     .setPositiveButton("Save", (d, w) -> {
                         saveCurrentFile();
                         removeTab(index);
@@ -1140,8 +1331,14 @@ public class MainActivity extends Activity {
         if (openTabs.isEmpty()) {
             selectedTab = -1;
             currentFileUri = null;
+            modified = false;
+
+            loadingText = true;
             editor.setText("");
+            loadingText = false;
+
             fileTitle.setText("No file opened");
+
         } else {
             selectedTab = Math.min(index, openTabs.size() - 1);
             selectTab(selectedTab);
@@ -1174,19 +1371,27 @@ public class MainActivity extends Activity {
         selectTab(next);
     }
 
-    // TERMINAL
+    // ==========================================
+    // FLOATING TERMINAL
+    // ==========================================
 
     private void buildTerminal() {
         terminalPanel = new LinearLayout(this);
         terminalPanel.setOrientation(LinearLayout.VERTICAL);
-        terminalPanel.setBackgroundColor(DARK);
+        terminalPanel.setBackground(outlined(DARK, BORDER));
+        terminalPanel.setElevation(dp(16));
 
         LinearLayout header = new LinearLayout(this);
         header.setGravity(Gravity.CENTER_VERTICAL);
         header.setBackgroundColor(PANEL);
         header.setPadding(dp(10), 0, dp(5), 0);
 
-        TextView title = text("TERMINAL", 11, WHITE);
+        TextView title = text(
+                "TERMINAL  ·  TCL PYTHON",
+                11,
+                WHITE
+        );
+
         title.setTypeface(null, Typeface.BOLD);
 
         header.addView(title, new LinearLayout.LayoutParams(
@@ -1195,7 +1400,72 @@ public class MainActivity extends Activity {
 
         TextView close = button("×");
         close.setOnClickListener(v -> toggleTerminal());
+
         header.addView(close, lp(40, 36));
+
+        // DRAG TERMINAL BY HEADER
+
+        View.OnTouchListener dragListener =
+                new View.OnTouchListener() {
+
+            @Override
+            public boolean onTouch(View view, MotionEvent event) {
+                switch (event.getAction()) {
+                    case MotionEvent.ACTION_DOWN:
+                        dragStartX = event.getRawX();
+                        dragStartY = event.getRawY();
+
+                        terminalStartX = terminalPanel.getX();
+                        terminalStartY = terminalPanel.getY();
+
+                        return true;
+
+                    case MotionEvent.ACTION_MOVE:
+                        float newX = terminalStartX
+                                + event.getRawX() - dragStartX;
+
+                        float newY = terminalStartY
+                                + event.getRawY() - dragStartY;
+
+                        float maxX = Math.max(
+                                0,
+                                stage.getWidth()
+                                        - terminalPanel.getWidth()
+                        );
+
+                        float maxY = Math.max(
+                                0,
+                                stage.getHeight()
+                                        - terminalPanel.getHeight()
+                        );
+
+                        newX = Math.max(0, Math.min(newX, maxX));
+                        newY = Math.max(0, Math.min(newY, maxY));
+
+                        FrameLayout.LayoutParams params =
+                                (FrameLayout.LayoutParams)
+                                        terminalPanel.getLayoutParams();
+
+                        params.gravity = Gravity.TOP | Gravity.START;
+                        params.leftMargin = (int) newX;
+                        params.topMargin = (int) newY;
+
+                        terminalPanel.setLayoutParams(params);
+
+                        return true;
+
+                    case MotionEvent.ACTION_UP:
+                    case MotionEvent.ACTION_CANCEL:
+                        return true;
+                }
+
+                return true;
+            }
+        };
+
+        title.setOnTouchListener(dragListener);
+
+        header.setOnTouchListener(dragListener);
 
         terminalPanel.addView(header, lp(-1, 38));
 
@@ -1207,7 +1477,10 @@ public class MainActivity extends Activity {
 
         terminalOutput.setTypeface(Typeface.MONOSPACE);
         terminalOutput.setGravity(Gravity.TOP | Gravity.LEFT);
-        terminalOutput.setPadding(dp(12), dp(10), dp(12), dp(10));
+        terminalOutput.setPadding(
+                dp(12), dp(10), dp(12), dp(10)
+        );
+
         terminalOutput.setTextIsSelectable(true);
 
         ScrollView scroll = new ScrollView(this);
@@ -1217,7 +1490,20 @@ public class MainActivity extends Activity {
                 -1, 0, 1
         ));
 
-        root.addView(terminalPanel, lp(-1, 190));
+        FrameLayout.LayoutParams terminalParams =
+                new FrameLayout.LayoutParams(
+                        dp(420),
+                        dp(220),
+                        Gravity.BOTTOM | Gravity.END
+                );
+
+        terminalParams.setMargins(
+                dp(8), dp(8), dp(12), dp(38)
+        );
+
+        stage.addView(terminalPanel, terminalParams);
+
+        terminalPanel.setVisibility(View.GONE);
     }
 
     private void toggleTerminal() {
@@ -1228,7 +1514,9 @@ public class MainActivity extends Activity {
         );
     }
 
-    // PYTHON EXECUTION
+    // ==========================================
+    // RUN PYTHON
+    // ==========================================
 
     private void runPython() {
         if (selectedTab >= 0) {
@@ -1277,7 +1565,9 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    // ==========================================
     // KEYBOARD SHORTCUTS
+    // ==========================================
 
     @Override
     public boolean dispatchKeyEvent(KeyEvent event) {
@@ -1340,7 +1630,9 @@ public class MainActivity extends Activity {
         return super.dispatchKeyEvent(event);
     }
 
+    // ==========================================
     // COPY / PASTE
+    // ==========================================
 
     private void copyText() {
         int start = editor.getSelectionStart();
@@ -1391,13 +1683,17 @@ public class MainActivity extends Activity {
         );
     }
 
-    // NAVIGATION
+    // ==========================================
+    // GO TO LINE
+    // ==========================================
 
     private void goToLine() {
         EditText input = new EditText(this);
+
         input.setInputType(
                 android.text.InputType.TYPE_CLASS_NUMBER
         );
+
         input.setHint("Line number");
 
         new AlertDialog.Builder(this)
@@ -1417,10 +1713,15 @@ public class MainActivity extends Activity {
                         for (int i = 0;
                              i < Math.min(line - 1, lines.length);
                              i++) {
+
                             position += lines[i].length() + 1;
                         }
 
-                        position = Math.min(position, editor.length());
+                        position = Math.min(
+                                position,
+                                editor.length()
+                        );
+
                         editor.setSelection(position);
 
                     } catch (Exception e) {
@@ -1431,16 +1732,18 @@ public class MainActivity extends Activity {
                 .show();
     }
 
-    // PACKAGES
+    // ==========================================
+    // PYTHON PACKAGES
+    // ==========================================
 
     private void showPackagesInfo() {
         new AlertDialog.Builder(this)
                 .setTitle("Python Packages")
                 .setMessage(
                         "Python работает через Chaquopy.\n\n"
-                                + "Установка сторонних библиотек "
-                                + "зависит от их совместимости с Android "
-                                + "и конфигурации сборки проекта.\n\n"
+                                + "Совместимость сторонних библиотек "
+                                + "зависит от Android и конфигурации "
+                                + "сборки приложения.\n\n"
                                 + "Полноценный менеджер пакетов "
                                 + "будет добавлен отдельно."
                 )
@@ -1448,7 +1751,9 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ==========================================
     // SETTINGS
+    // ==========================================
 
     private void showSettings() {
         new AlertDialog.Builder(this)
@@ -1462,6 +1767,7 @@ public class MainActivity extends Activity {
                         (dialog, which) -> {
                             if (which == 0) {
                                 changeFontSize();
+
                             } else if (which == 1) {
                                 editor.requestFocus();
 
@@ -1475,6 +1781,7 @@ public class MainActivity extends Activity {
                                         editor,
                                         InputMethodManager.SHOW_IMPLICIT
                                 );
+
                             } else {
                                 toast("Darcula уже включена");
                             }
@@ -1485,9 +1792,11 @@ public class MainActivity extends Activity {
 
     private void changeFontSize() {
         EditText input = new EditText(this);
+
         input.setInputType(
                 android.text.InputType.TYPE_CLASS_NUMBER
         );
+
         input.setText("14");
 
         new AlertDialog.Builder(this)
@@ -1513,7 +1822,9 @@ public class MainActivity extends Activity {
                 .show();
     }
 
+    // ==========================================
     // STATUS BAR
+    // ==========================================
 
     private void buildStatusBar() {
         LinearLayout status = new LinearLayout(this);
@@ -1523,11 +1834,17 @@ public class MainActivity extends Activity {
         status.setBackgroundColor(PANEL);
 
         TextView left = text("TCL Python", 10, TEXT);
+
         status.addView(left, new LinearLayout.LayoutParams(
                 0, dp(27), 1
         ));
 
-        TextView right = text("Python 3.13   UTF-8", 10, TEXT);
+        TextView right = text(
+                "Python 3.13   UTF-8",
+                10,
+                TEXT
+        );
+
         status.addView(right, lp(-2, 27));
 
         root.addView(status, lp(-1, 27));
