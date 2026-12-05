@@ -1411,8 +1411,6 @@ public class MainActivity extends Activity {
 
         header.addView(close, lp(42, 38));
 
-        // DRAG TERMINAL WITH MOUSE OR FINGER
-
         View.OnTouchListener dragListener =
                 new View.OnTouchListener() {
 
@@ -1477,12 +1475,7 @@ public class MainActivity extends Activity {
 
         terminalPanel.addView(header, lp(-1, 40));
 
-        terminalOutput = text(
-                "TCL Python Terminal\nReady.\n",
-                12,
-                TEXT
-        );
-
+        terminalOutput = text("", 12, TEXT);
         terminalOutput.setTypeface(Typeface.MONOSPACE);
         terminalOutput.setGravity(Gravity.TOP | Gravity.LEFT);
         terminalOutput.setPadding(
@@ -1498,7 +1491,6 @@ public class MainActivity extends Activity {
                 -1, 0, 1
         ));
 
-        // INITIAL SIZE
         FrameLayout.LayoutParams terminalParams =
                 new FrameLayout.LayoutParams(
                         dp(420),
@@ -1512,7 +1504,6 @@ public class MainActivity extends Activity {
 
         stage.addView(terminalPanel, terminalParams);
 
-        // RESPONSIVE MEDIUM SIZE
         stage.post(() -> {
             int availableWidth = stage.getWidth();
             int availableHeight = stage.getHeight();
@@ -1563,7 +1554,7 @@ public class MainActivity extends Activity {
     }
 
     // ==========================================
-    // RUN PYTHON
+    // RUN PYTHON - CLEAN TERMINAL
     // ==========================================
 
     private void runPython() {
@@ -1574,7 +1565,6 @@ public class MainActivity extends Activity {
         String code = editor.getText().toString();
 
         if (code.trim().isEmpty()) {
-            toast("Редактор пустой");
             return;
         }
 
@@ -1582,7 +1572,7 @@ public class MainActivity extends Activity {
             toggleTerminal();
         }
 
-        terminalOutput.setText("Starting Python...\n");
+        terminalOutput.setText("");
 
         new Thread(() -> {
             String result;
@@ -1603,13 +1593,10 @@ public class MainActivity extends Activity {
 
             final String output = result;
 
-            runOnUiThread(() ->
-                    terminalOutput.setText(
-                            ">>> Running Python\n\n"
-                                    + output
-                                    + "\n\nProcess finished."
-                    )
-            );
+            runOnUiThread(() -> {
+                terminalOutput.setText(output);
+            });
+
         }).start();
     }
 
