@@ -1,3 +1,4 @@
+Java
 
 package com.tclpython;
 
@@ -46,7 +47,7 @@ import java.util.regex.Pattern;
 public class MainActivity extends Activity {
 
     // ==========================================
-    // COLORS - TCL PYTHON DARCULA
+    // COLORS - DARCULA
     // ==========================================
 
     private final int BG = Color.rgb(43, 43, 43);
@@ -59,10 +60,9 @@ public class MainActivity extends Activity {
     private final int GREEN = Color.rgb(106, 135, 89);
     private final int ORANGE = Color.rgb(204, 120, 50);
     private final int PURPLE = Color.rgb(152, 118, 170);
-    private final int YELLOW = Color.rgb(204, 167, 0);
 
     // ==========================================
-    // MAIN UI
+    // INTERFACE
     // ==========================================
 
     private FrameLayout stage;
@@ -77,7 +77,6 @@ public class MainActivity extends Activity {
 
     private TextView terminalOutput;
     private TextView fileTitle;
-    private TextView projectTitle;
 
     // ==========================================
     // FILE SYSTEM
@@ -122,7 +121,8 @@ public class MainActivity extends Activity {
 
     private int dp(float value) {
         return (int) (
-                value * getResources().getDisplayMetrics().density + 0.5f
+                value * getResources().getDisplayMetrics().density
+                        + 0.5f
         );
     }
 
@@ -460,10 +460,10 @@ public class MainActivity extends Activity {
         header.setPadding(dp(10), 0, dp(5), 0);
         header.setBackgroundColor(PANEL);
 
-        projectTitle = text("PROJECT", 11, WHITE);
-        projectTitle.setTypeface(null, Typeface.BOLD);
+        TextView title = text("PROJECT", 11, WHITE);
+        title.setTypeface(null, Typeface.BOLD);
 
-        header.addView(projectTitle, new LinearLayout.LayoutParams(
+        header.addView(title, new LinearLayout.LayoutParams(
                 0, dp(38), 1
         ));
 
@@ -519,9 +519,12 @@ public class MainActivity extends Activity {
             return;
         }
 
-        String name = getDisplayName(projectUri);
+        TextView rootItem = text(
+                "▾  " + getDisplayName(projectUri),
+                12,
+                WHITE
+        );
 
-        TextView rootItem = text("▾  " + name, 12, WHITE);
         rootItem.setTypeface(null, Typeface.BOLD);
         rootItem.setPadding(dp(8), 0, 0, 0);
 
@@ -555,7 +558,7 @@ public class MainActivity extends Activity {
             item.setOnClickListener(v -> {
                 if (folder) {
                     currentDirectoryUri = child;
-                    toast("Папка выбрана: " + name);
+                    refreshProjectTree();
                 } else {
                     openFile(child);
                 }
@@ -680,7 +683,7 @@ public class MainActivity extends Activity {
                     if (which == 0) {
                         if (folder) {
                             currentDirectoryUri = uri;
-                            toast("Папка выбрана");
+                            refreshProjectTree();
                         } else {
                             openFile(uri);
                         }
@@ -738,6 +741,7 @@ public class MainActivity extends Activity {
                 openTabs.clear();
                 selectedTab = -1;
                 currentFileUri = null;
+                modified = false;
 
                 loadingText = true;
                 editor.setText("");
@@ -1055,7 +1059,12 @@ public class MainActivity extends Activity {
                         if (openTabs.isEmpty()) {
                             selectedTab = -1;
                             currentFileUri = null;
+                            modified = false;
+
+                            loadingText = true;
                             editor.setText("");
+                            loadingText = false;
+
                         } else {
                             selectedTab = Math.min(
                                     selectedTab,
@@ -1395,15 +1404,15 @@ public class MainActivity extends Activity {
         title.setTypeface(null, Typeface.BOLD);
 
         header.addView(title, new LinearLayout.LayoutParams(
-                0, dp(38), 1
+                0, dp(40), 1
         ));
 
         TextView close = button("×");
         close.setOnClickListener(v -> toggleTerminal());
 
-        header.addView(close, lp(40, 36));
+        header.addView(close, lp(42, 38));
 
-        // DRAG TERMINAL BY HEADER
+        // DRAG TERMINAL WITH MOUSE OR FINGER
 
         View.OnTouchListener dragListener =
                 new View.OnTouchListener() {
@@ -1411,6 +1420,7 @@ public class MainActivity extends Activity {
             @Override
             public boolean onTouch(View view, MotionEvent event) {
                 switch (event.getAction()) {
+
                     case MotionEvent.ACTION_DOWN:
                         dragStartX = event.getRawX();
                         dragStartY = event.getRawY();
@@ -1464,10 +1474,9 @@ public class MainActivity extends Activity {
         };
 
         title.setOnTouchListener(dragListener);
-
         header.setOnTouchListener(dragListener);
 
-        terminalPanel.addView(header, lp(-1, 38));
+        terminalPanel.addView(header, lp(-1, 40));
 
         terminalOutput = text(
                 "TCL Python Terminal\nReady.\n",
@@ -1490,10 +1499,11 @@ public class MainActivity extends Activity {
                 -1, 0, 1
         ));
 
+        // INITIAL SIZE
         FrameLayout.LayoutParams terminalParams =
                 new FrameLayout.LayoutParams(
                         dp(420),
-                        dp(220),
+                        dp(300),
                         Gravity.BOTTOM | Gravity.END
                 );
 
@@ -1502,6 +1512,45 @@ public class MainActivity extends Activity {
         );
 
         stage.addView(terminalPanel, terminalParams);
+
+        // RESPONSIVE MEDIUM SIZE
+        stage.post(() -> {
+            int availableWidth = stage.getWidth();
+            int availableHeight = stage.getHeight();
+
+            if (availableWidth <= 0 || availableHeight <= 0) {
+                return;
+            }
+
+            int terminalWidth = Math.min(
+                    dp(520),
+                    (int) (availableWidth * 0.58f)
+            );
+
+            int terminalHeight = Math.min(
+                    dp(420),
+                    (int) (availableHeight * 0.48f)
+            );
+
+            terminalWidth = Math.max(
+                    dp(300),
+                    Math.min(terminalWidth, availableWidth)
+            );
+
+            terminalHeight = Math.max(
+                    dp(220),
+                    Math.min(terminalHeight, availableHeight)
+            );
+
+            FrameLayout.LayoutParams params =
+                    (FrameLayout.LayoutParams)
+                            terminalPanel.getLayoutParams();
+
+            params.width = terminalWidth;
+            params.height = terminalHeight;
+
+            terminalPanel.setLayoutParams(params);
+        });
 
         terminalPanel.setVisibility(View.GONE);
     }
