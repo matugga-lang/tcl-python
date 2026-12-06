@@ -28,8 +28,8 @@ chaquopy {
 
         pip {
             install("numpy")
-            install("requests")
             install("pillow")
+            install("requests")
         }
     }
 }
