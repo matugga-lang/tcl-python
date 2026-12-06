@@ -8,7 +8,9 @@ import android.content.ClipboardManager;
 import android.content.Context;
 import android.content.Intent;
 import android.database.Cursor;
+import android.graphics.Canvas;
 import android.graphics.Color;
+import android.graphics.Paint;
 import android.graphics.Typeface;
 import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
@@ -22,6 +24,7 @@ import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.ViewTreeObserver;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.EditText;
 import android.widget.FrameLayout;
@@ -72,10 +75,15 @@ public class MainActivity extends Activity {
     private LinearLayout terminalPanel;
     private LinearLayout tabsPanel;
 
+    private LinearLayout editorRow;
+
     private EditText editor;
 
     private TextView terminalOutput;
     private TextView fileTitle;
+
+    private LineNumberView lineNumberView;
+    private MiniMapView miniMapView;
 
     // ==========================================
     // FILE SYSTEM
@@ -755,6 +763,7 @@ public class MainActivity extends Activity {
 
                 refreshProjectTree();
                 refreshTabs();
+                refreshEditorHelpers();
 
                 toast("Project opened");
 
@@ -1074,6 +1083,7 @@ public class MainActivity extends Activity {
 
                         refreshProjectTree();
                         refreshTabs();
+                        refreshEditorHelpers();
 
                         toast("Deleted");
 
@@ -1086,7 +1096,7 @@ public class MainActivity extends Activity {
     }
 
     // ==========================================
-    // EDITOR
+    // EDITOR + LINE NUMBERS + MINIMAP
     // ==========================================
 
     private void buildEditor() {
@@ -1117,6 +1127,21 @@ public class MainActivity extends Activity {
 
         editorPanel.addView(line, lp(-1, 1));
 
+        // Main editor row
+        editorRow = new LinearLayout(this);
+        editorRow.setOrientation(LinearLayout.HORIZONTAL);
+        editorRow.setBackgroundColor(BG);
+
+        // Line numbers on the left
+        lineNumberView = new LineNumberView(this);
+        lineNumberView.setBackgroundColor(DARK);
+
+        editorRow.addView(
+                lineNumberView,
+                new LinearLayout.LayoutParams(dp(42), -1)
+        );
+
+        // Python editor
         editor = new EditText(this);
 
         editor.setText("");
@@ -1126,7 +1151,7 @@ public class MainActivity extends Activity {
         editor.setTextSize(14);
         editor.setTypeface(Typeface.MONOSPACE);
         editor.setGravity(Gravity.TOP | Gravity.LEFT);
-        editor.setPadding(dp(14), dp(12), dp(12), dp(12));
+        editor.setPadding(dp(10), dp(12), dp(12), dp(12));
         editor.setBackgroundColor(BG);
         editor.setSingleLine(false);
         editor.setHorizontallyScrolling(true);
@@ -1151,6 +1176,8 @@ public class MainActivity extends Activity {
                     modified = true;
                     updateFileTitle();
                 }
+
+                refreshEditorHelpers();
             }
 
             @Override
@@ -1158,12 +1185,287 @@ public class MainActivity extends Activity {
                 if (!loadingText) {
                     applySyntaxHighlighting(e);
                 }
+
+                refreshEditorHelpers();
             }
         });
 
-        editorPanel.addView(editor, new LinearLayout.LayoutParams(
+        editorRow.addView(editor, new LinearLayout.LayoutParams(
+                0, -1, 1
+        ));
+
+        // Minimap on the right
+        miniMapView = new MiniMapView(this);
+        miniMapView.setBackgroundColor(Color.rgb( thirtySafe(), thirtySafe(), thirtySafe() ));
+
+        editorRow.addView(
+                miniMapView,
+                new LinearLayout.LayoutParams(dp(58), -1)
+        );
+
+        editorPanel.addView(editorRow, new LinearLayout.LayoutParams(
                 -1, 0, 1
         ));
+
+        // Keep line numbers synchronized with editor scrolling
+        editor.getViewTreeObserver().addOnScrollChangedListener(
+                new ViewTreeObserver.OnScrollChangedListener() {
+                    @Override
+                    public void onScrollChanged() {
+                        if (lineNumberView != null) {
+                            lineNumberView.scrollTo(0, editor.getScrollY());
+                            lineNumberView.invalidate();
+                        }
+
+                        if (miniMapView != null) {
+                            miniMapView.invalidate();
+                        }
+                    }
+                }
+        );
+    }
+
+    private int thirtySafe() {
+        return 30;
+    }
+
+    private void refreshEditorHelpers() {
+        if (lineNumberView != null) {
+            lineNumberView.invalidate();
+        }
+
+        if (miniMapView != null) {
+            miniMapView.invalidate();
+        }
+    }
+
+    // ==========================================
+    // LINE NUMBER VIEW
+    // ==========================================
+
+    private class LineNumberView extends View {
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        public LineNumberView(Context context) {
+            super(context);
+
+            paint.setColor(Color.rgb(110, 110, 110));
+            paint.setTextSize(dp(11));
+            paint.setTypeface(Typeface.MONOSPACE);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+
+            if (editor == null) return;
+
+            canvas.drawColor(DARK);
+
+            int lineCount = editor.getLineCount();
+            int lineHeight = editor.getLineHeight();
+
+            if (lineHeight <= 0) return;
+
+            float baselineOffset =
+                    (lineHeight - (paint.descent() - paint.ascent())) / 2f
+                            - paint.ascent();
+
+            for (int i = 0; i < lineCount; i++) {
+                float y = editor.getPaddingTop()
+                        + i * lineHeight
+                        + baselineOffset
+                        - editor.getScrollY();
+
+                if (y < -lineHeight || y > getHeight() + lineHeight) {
+                    continue;
+                }
+
+                String number = String.valueOf(i + 1);
+
+                canvas.drawText(
+                        number,
+                        getWidth() - dp(7) - paint.measureText(number),
+                        y,
+                        paint
+                );
+            }
+
+            paint.setColor(BORDER);
+            canvas.drawLine(
+                    getWidth() - dp(1),
+                    0,
+                    getWidth() - dp(1),
+                    getHeight(),
+                    paint
+            );
+
+            paint.setColor(Color.rgb(110, 110, 110));
+        }
+    }
+
+    // ==========================================
+    // MINIMAP VIEW
+    // ==========================================
+
+    private class MiniMapView extends View {
+
+        private final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
+
+        private final int mapBackground = Color.rgb(30, 30, 30);
+        private final int mapText = Color.rgb(115, 125, 140);
+        private final int visibleLine = Color.rgb(75, 85, 100);
+
+        public MiniMapView(Context context) {
+            super(context);
+
+            paint.setTypeface(Typeface.MONOSPACE);
+            paint.setTextSize(dp(3));
+            paint.setColor(mapText);
+
+            setClickable(true);
+        }
+
+        @Override
+        protected void onDraw(Canvas canvas) {
+            super.onDraw(canvas);
+
+            canvas.drawColor(mapBackground);
+
+            if (editor == null) return;
+
+            String code = editor.getText().toString();
+            String[] lines = code.split("\n", -1);
+
+            int count = Math.max(1, lines.length);
+
+            float lineHeight = Math.max(
+                    dp(3),
+                    (float) getHeight() / count
+            );
+
+            paint.setTextSize(Math.max(dp(2), dp(3)));
+
+            for (int i = 0; i < lines.length; i++) {
+                String line = lines[i];
+
+                if (line.trim().isEmpty()) continue;
+
+                String preview = line.trim();
+
+                if (preview.length() > 50) {
+                    preview = preview.substring(0, 50);
+                }
+
+                float y = i * lineHeight + lineHeight;
+
+                paint.setColor(mapText);
+
+                canvas.drawText(
+                        preview,
+                        dp(4),
+                        y,
+                        paint
+                );
+            }
+
+            // Show approximate visible editor area
+            int totalLines = Math.max(1, editor.getLineCount());
+            int firstVisible = Math.max(
+                    0,
+                    editor.getScrollY() / Math.max(1, editor.getLineHeight())
+            );
+
+            int visibleLines = Math.max(
+                    1,
+                    editor.getHeight() / Math.max(1, editor.getLineHeight())
+            );
+
+            float top = (float) firstVisible / totalLines * getHeight();
+            float bottom = (float) (firstVisible + visibleLines)
+                    / totalLines * getHeight();
+
+            paint.setColor(visibleLine);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(dp(1));
+
+            canvas.drawRect(
+                    dp(1),
+                    top,
+                    getWidth() - dp(1),
+                    Math.min(getHeight(), bottom),
+                    paint
+            );
+
+            paint.setStyle(Paint.Style.FILL);
+        }
+
+        private void jumpToPosition(float y) {
+            if (editor == null) return;
+
+            String code = editor.getText().toString();
+            String[] lines = code.split("\n", -1);
+
+            int lineCount = Math.max(1, lines.length);
+
+            int targetLine = (int) (
+                    (y / Math.max(1, getHeight())) * lineCount
+            );
+
+            targetLine = Math.max(
+                    0,
+                    Math.min(targetLine, lineCount - 1)
+            );
+
+            int position = 0;
+
+            for (int i = 0; i < targetLine; i++) {
+                position += lines[i].length() + 1;
+            }
+
+            position = Math.min(position, editor.length());
+
+            editor.requestFocus();
+            editor.setSelection(position);
+
+            android.text.Layout layout = editor.getLayout();
+
+            if (layout != null) {
+                int line = layout.getLineForOffset(position);
+                int lineTop = layout.getLineTop(line);
+
+                editor.scrollTo(
+                        editor.getScrollX(),
+                        Math.max(0, lineTop - editor.getHeight() / 3)
+                );
+            }
+
+            refreshEditorHelpers();
+        }
+
+        @Override
+        public boolean onTouchEvent(MotionEvent event) {
+            switch (event.getAction()) {
+                case MotionEvent.ACTION_DOWN:
+                case MotionEvent.ACTION_MOVE:
+                    jumpToPosition(event.getY());
+                    return true;
+
+                case MotionEvent.ACTION_UP:
+                    jumpToPosition(event.getY());
+                    performClick();
+                    return true;
+            }
+
+            return true;
+        }
+
+        @Override
+        public boolean performClick() {
+            super.performClick();
+            return true;
+        }
     }
 
     // ==========================================
@@ -1279,6 +1581,7 @@ public class MainActivity extends Activity {
 
         updateFileTitle();
         refreshTabs();
+        refreshEditorHelpers();
     }
 
     private void refreshTabs() {
@@ -1353,6 +1656,7 @@ public class MainActivity extends Activity {
         }
 
         refreshTabs();
+        refreshEditorHelpers();
     }
 
     private void updateFileTitle() {
@@ -1380,13 +1684,13 @@ public class MainActivity extends Activity {
     }
 
     // ==========================================
-    // FLOATING TERMINAL
+    // FLOATING TERMINAL - PURE BLACK
     // ==========================================
 
     private void buildTerminal() {
         terminalPanel = new LinearLayout(this);
         terminalPanel.setOrientation(LinearLayout.VERTICAL);
-        terminalPanel.setBackground(outlined(DARK, BORDER));
+        terminalPanel.setBackground(outlined(Color.BLACK, BORDER));
         terminalPanel.setElevation(dp(16));
 
         LinearLayout header = new LinearLayout(this);
@@ -1475,16 +1779,18 @@ public class MainActivity extends Activity {
 
         terminalPanel.addView(header, lp(-1, 40));
 
-        terminalOutput = text("", 12, TEXT);
+        terminalOutput = text("", 12, Color.WHITE);
         terminalOutput.setTypeface(Typeface.MONOSPACE);
         terminalOutput.setGravity(Gravity.TOP | Gravity.LEFT);
         terminalOutput.setPadding(
                 dp(12), dp(10), dp(12), dp(10)
         );
+        terminalOutput.setBackgroundColor(Color.BLACK);
 
         terminalOutput.setTextIsSelectable(true);
 
         ScrollView scroll = new ScrollView(this);
+        scroll.setBackgroundColor(Color.BLACK);
         scroll.addView(terminalOutput);
 
         terminalPanel.addView(scroll, new LinearLayout.LayoutParams(
@@ -1759,6 +2065,16 @@ public class MainActivity extends Activity {
 
                         editor.setSelection(position);
 
+                        android.text.Layout layout = editor.getLayout();
+
+                        if (layout != null) {
+                            int lineIndex = layout.getLineForOffset(position);
+                            editor.scrollTo(
+                                    editor.getScrollX(),
+                                    Math.max(0, layout.getLineTop(lineIndex))
+                            );
+                        }
+
                     } catch (Exception e) {
                         toast("Неверный номер строки");
                     }
@@ -1845,6 +2161,7 @@ public class MainActivity extends Activity {
 
                         if (size >= 8 && size <= 30) {
                             editor.setTextSize(size);
+                            refreshEditorHelpers();
                         } else {
                             toast("Размер должен быть от 8 до 30");
                         }
